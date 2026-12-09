@@ -291,8 +291,11 @@ def scan_prompt_injection(path, full_text="", text_only=False):
                         ):
                             if len(findings["white_text"]) < 5:
                                 findings["white_text"].append({"page": pno, "size": round(size, 1), "text": txt[:120]})
+                        is_light_color = (r >= 180 and g >= 180 and b_col >= 180)
+                        is_edge_band = (bbox[1] < rect.height * 0.08 or bbox[3] > rect.height * 0.92)
                         if (size < 3.5 and INJECTION_REGEX.search(txt)) or (
                             size < 2.8 and len(txt) >= 60 and len(txt.split()) >= 9
+                            and (size < 1.2 or is_light_color or is_edge_band)
                         ):
                             if len(findings["tiny_text"]) < 5:
                                 findings["tiny_text"].append({"page": pno, "size": round(size, 2), "text": txt[:120]})

@@ -22,11 +22,12 @@ from collections import Counter
 
 USER_AGENT = "SciSlopScan/1.0 (https://github.com/morningD/scislop-scan; mailto:scislop-scan@users.noreply.github.com)"
 
-REF_HEADER_RE = re.compile(r"(?:^|\n|\x0c)\s*(?:References|REFERENCES|R\s*EFERENCES)\s*\n")
+REF_HEADER_RE = re.compile(r"(?:^|\n|\x0c)\s*(?:\d{1,4}\s+)?(?:References|REFERENCES|R\s*EFERENCES)\s*\n")
 REF_END_RE = re.compile(
-    r"(?:^|\n|\x0c)\s*(?:A\s*PPENDIX|Appendix|ETHICS STATEMENT|Ethics Statement|"
+    r"(?:^|\n|\x0c)\s*(?:\d{1,4}\s+)?(?:A\s*PPENDIX|Appendix|ETHICS STATEMENT|Ethics Statement|"
     r"REPRODUCIBILITY STATEMENT|Reproducibility Statement|CHECKLIST|Checklist|ACKNOWLEDGMENTS|Acknowledgements|"
-    r"A(?:\.1)?(?:\s+|\s*\n\s*)(?:Limitations|Notation|Appendix|Proofs?|Additional|Supplementary|Implementation|Experimental|Ethics|Broader Impact))\b"
+    r"This appendix\b|"
+    r"A(?:\.1)?(?:\s+|\s*\n\s*)[A-Z][A-Za-z0-9\s\-]{3,65}\s*\n)"
 )
 
 WATERMARK_LINE_RE = re.compile(
@@ -97,15 +98,23 @@ def parse_references(text, is_text_only=False):
         if cur_buf:
             entries.append((cur_idx, " ".join(cur_buf)))
     else:
-        # 无编号 Author-Year / Author. Title. 格式
+        # 无编号 Author-Year / Author. Title. 格式（结合几何段落边界 + 未闭合条目保护）
         cur_buf = []
         seq = 1
-        for ln in lines:
+        for i, ln in enumerate(lines):
             if not ln:
-                if cur_buf and re.search(r"(?:\d{4}|doi:|10\.\d{4,9}/\S+)\.?\s*$", cur_buf[-1], re.I):
-                    entries.append((str(seq), " ".join(cur_buf)))
-                    seq += 1
-                    cur_buf = []
+                if cur_buf:
+                    joined = " ".join(cur_buf)
+                    # 若当前缓冲只是“作者 + 年份.”（长度短且后无标题/会议），绝不在空行处劈断
+                    just_author_year = bool(re.search(r"(?:19|20)\d{2}[a-z]?\.\s*$", joined)) and len(joined) < 110 and joined.count(". ") <= 2
+                    has_closing = bool(
+                        re.search(r"(?:\b\d+\s*[-–]\s*\d+|doi:\S+|10\.\d{4,9}/\S+|arXiv:\S+|\d+:\d+|pages\s+\d+|pp\.\s*\d+|Version\s+[\d.]+|Accessed:\s*\S+|Press|MIT|University|ACM|IEEE|PMLR)\.?$", joined, re.I)
+                        or (len(joined) >= 65 and not just_author_year and joined.endswith("."))
+                    )
+                    if has_closing:
+                        entries.append((str(seq), joined))
+                        seq += 1
+                        cur_buf = []
                 continue
             if not cur_buf:
                 cur_buf = [ln]
@@ -122,22 +131,49 @@ def parse_references(text, is_text_only=False):
         if cur_buf:
             entries.append((str(seq), " ".join(cur_buf)))
 
+    non_paper_kw = re.compile(
+        r"\b(?:GNU General Public License|Apache\s+[Ll]icense|Mozilla\s+[Pp]ublic\s+[Ll]icense|"
+        r"Creative Commons|Attribution[-–\s]+NonCommercial|Open Database License|Community\s+.*License|"
+        r"OpenRAIL|Open Source License|Terms of Use|Sustainable Use License|"
+        r"W3C\s+(?:Member|Recommendation)|OASIS\s+.*Standard|Court of Appeals|First amended complaint|ECF No\.|"
+        r"System Card|Accessed:\s*\d{4}|Post of\s+\d{1,2}\s+[A-Z]|Replication package|SPDX specification|CycloneDX)\b|"
+        r"https?://|github\.com|huggingface\.co",
+        re.I,
+    )
+    academic_venue_kw = re.compile(
+        r"\b(?:Proceedings|Conference|Journal|Transactions|Workshop|Symposium|"
+        r"NeurIPS|ICLR|ICML|CVPR|ACL|EMNLP|ICSE|FSE|ISSTA|WWW|SIGKDD|"
+        r"IEEE|ACM|PMLR|Nature|Science|PeerJ|arXiv|pp\.|pages|"
+        r"Semantic Web|Information Systems|Information and Software Technology|"
+        r"Automated Software Engineering|Educational and Psychological Measurement|"
+        r"Copyright Society|Concurrency and Computation|Software Law Review|"
+        r"Machine Learning Research|Computer Vision)\b",
+        re.I,
+    )
+    vol_page_re = re.compile(r"\b\d+\(\d+\):\d+|\b\d{2,4}:\d{3,6}\b|\b\d+:e\d+\b")
+
     parsed = []
     for idx, raw in entries:
-        raw_clean = re.sub(r"-\s+", "-", re.sub(r"\s+", " ", raw)).strip()
+        raw_clean = re.sub(r"[\u00ad\ufffd]", "-", raw)
+        raw_clean = re.sub(r"-\s+", "-", re.sub(r"\s+", " ", raw_clean)).strip()
         if len(raw_clean) < 20:
             continue
         doi_m = DOI_RE.search(raw_clean)
         doi = doi_m.group(1).rstrip(".") if doi_m else ""
         arx_m = ARXIV_RE.search(raw_clean)
         arxiv_id = arx_m.group(1) if arx_m else ""
-        yrs = YEAR_RE.findall(raw_clean)
-        year_claimed = int(yrs[-1]) if yrs else None
 
-        # 判断非学术论文条目（纯 GitHub/官网链接等）
-        has_url = bool(re.search(r"https?://|github\.com|huggingface\.co", raw_clean, re.I))
-        has_venue_or_id = bool(doi or arxiv_id or re.search(r"\b(?:Proceedings|Conference|Journal|Transactions|Workshop|Symposium|NeurIPS|ICLR|ICML|CVPR|ACL|EMNLP|IEEE|ACM|AAAI|VLDB|arXiv|pp\.|pages)\b", raw_clean, re.I))
-        is_non_paper = has_url and not has_venue_or_id and len(raw_clean) < 220
+        pub_yr_m = re.search(r"(?:^|\.\s+|\(\s*)(19[6-9]\d|20[0-2]\d)[a-z]?(?:\s*\.|\s*\))", raw_clean)
+        if pub_yr_m:
+            year_claimed = int(pub_yr_m.group(1))
+        else:
+            yrs = YEAR_RE.findall(raw_clean)
+            year_claimed = int(yrs[-1]) if yrs else None
+
+        # 判断非学术论文条目（GitHub/官网/许可证文本/W3C-SPDX标准/法律判例/System Card 等，排除含卷期页码的期刊会议）
+        has_non_paper_signal = bool(non_paper_kw.search(raw_clean))
+        has_venue_or_id = bool(doi or arxiv_id or academic_venue_kw.search(raw_clean) or vol_page_re.search(raw_clean))
+        is_non_paper = has_non_paper_signal and not has_venue_or_id and len(raw_clean) < 280
 
         title_guess = guess_title(raw_clean)
         parsed.append({
@@ -153,11 +189,27 @@ def parse_references(text, is_text_only=False):
 
 
 def guess_title(raw):
-    # 1. 双引号标题
+    # 1. Author. YYYY. Title. 格式（ACL / ACM Author-Year 常见体例）
+    ay_m = re.search(r"\.\s*(?:19[6-9]\d|20[0-2]\d)[a-z]?\.\s+(.+)$", raw)
+    if ay_m:
+        rest = ay_m.group(1).strip()
+        # 切分到 In Proceedings / ArXiv / Journal / 卷期号之前
+        end_m = re.search(
+            r"(?<=[.!?\"'\u2019\u201d])\s+(?=(?:In\s+(?:Proceedings|Advances|The\s+|Computer\s+|Findings|Companion)|"
+            r"Proceedings\s+of|Journal\s+of|Transactions\s+on|ACM\s+Transactions|IEEE\s+|"
+            r"ArXiv\s+preprint|arXiv\s+preprint|Preprint,|Nature\s+|PeerJ\s+|Semantic\s+Web|"
+            r"Information\s+(?:and|Systems)|Software\s+and|Automated\s+|Contemporary\s+|Concurrency\s+|"
+            r"W3C\s+|OASIS\s+|Version\s+\d))",
+            rest,
+        )
+        cand = rest[: end_m.start()].strip() if end_m else rest.split(". ")[0].strip()
+        if 10 <= len(cand) <= 220:
+            return cand.rstrip(".,;")
+    # 2. 双引号标题
     qm = re.search(r"[\"\u201c]([^\"\u201d]{12,220})[\"\u201d]", raw)
     if qm:
         return qm.group(1).strip().rstrip(".,;")
-    # 2. 保护人名缩写与文献缩写句点，防止把作者中间名 "C. " 或 "P. W. " 劈成两半
+    # 3. 保护人名缩写与文献缩写句点，防止把作者中间名 "C. " 或 "P. W. " 劈成两半
     protected = raw
     for _ in range(2):
         protected = re.sub(r"\b([A-Z])\.\s+", r"\1__DOT__ ", protected)
@@ -178,14 +230,22 @@ def guess_title(raw):
 
 
 def _http_get_json(url, timeout=10):
-    req = urllib.request.Request(url, headers={"User-Agent": USER_AGENT, "Accept": "application/json"})
-    try:
-        with urllib.request.urlopen(req, timeout=timeout) as resp:
-            return json.loads(resp.read().decode("utf-8", "ignore")), "ok"
-    except urllib.error.HTTPError as e:
-        return None, f"http_{e.code}"
-    except Exception as e:
-        return None, f"err:{str(e)[:50]}"
+    for attempt in range(2):
+        req = urllib.request.Request(url, headers={"User-Agent": USER_AGENT, "Accept": "application/json"})
+        try:
+            with urllib.request.urlopen(req, timeout=timeout) as resp:
+                return json.loads(resp.read().decode("utf-8", "ignore")), "ok"
+        except urllib.error.HTTPError as e:
+            if e.code in (429, 503) and attempt == 0:
+                time.sleep(0.9)
+                continue
+            return None, f"http_{e.code}"
+        except Exception as e:
+            if attempt == 0:
+                time.sleep(0.6)
+                continue
+            return None, f"err:{str(e)[:50]}"
+    return None, "err:retry_exhausted"
 
 
 def _norm_title(t):
@@ -494,22 +554,164 @@ def audit_text(raw_text, path, max_refs=20, audit_all=False, workers=3, is_text_
     }
 
 
+HYPHEN_KEEP_PREFIXES = {
+    "non", "multi", "cross", "pre", "post", "sub", "self", "co", "re", "anti",
+    "fine", "end", "real", "open", "long", "high", "low", "well", "two", "three",
+    "zero", "one", "semi", "inter", "over", "under", "auto", "meta", "micro",
+    "macro", "hyper", "super", "ultra", "large", "small", "short", "full", "half",
+    "mid", "top", "all", "class", "task", "thin", "edge", "cloud", "model", "data",
+    "code", "rule", "term", "free", "case", "time", "type", "cost", "step", "line",
+    "font", "text", "page", "user", "word", "head", "tail", "single", "double",
+    "dual", "base", "core", "hard", "soft", "fast", "deep", "wide", "rich", "raw",
+    "new", "old", "llm", "ai", "ml", "dl", "os", "ui", "vlm", "context", "action",
+    "license", "release", "reuse", "clause", "agent", "source", "target", "impact",
+    "graph", "layout", "render", "client", "server", "device", "scarce", "worst",
+    "retrieval", "few", "pair", "token", "document", "dependency",
+}
+
+
+def _extract_clean_lines(page):
+    """从 page.get_text('dict') 提取行，剥离 ICLR/ACL/NeurIPS 左右边缘行号与页边纯数字."""
+    w = page.rect.width
+    lines_out = []
+    for b in page.get_text("dict").get("blocks", []):
+        if b.get("type", 0) != 0:
+            continue
+        for ln in b.get("lines", []):
+            kept_spans = []
+            for sp in ln.get("spans", []):
+                raw_t = sp.get("text") or ""
+                st = raw_t.strip()
+                if not st:
+                    continue
+                sb = sp.get("bbox", (0, 0, 0, 0))
+                in_margin = sb[2] < w * 0.16 or sb[0] > w * 0.84
+                if in_margin and re.fullmatch(r"\d{1,4}", st):
+                    continue
+                kept_spans.append((sb, raw_t))
+            if not kept_spans:
+                continue
+            # 按 span x0 拼接本行文本（间隔小时紧拼，间隔正常补空格）
+            kept_spans.sort(key=lambda item: item[0][0])
+            parts = [kept_spans[0][1]]
+            for idx in range(1, len(kept_spans)):
+                prev_b = kept_spans[idx - 1][0]
+                cur_b = kept_spans[idx][0]
+                gap = cur_b[0] - prev_b[2]
+                if gap > 1.2 and not parts[-1].endswith(" ") and not kept_spans[idx][1].startswith(" "):
+                    parts.append(" ")
+                parts.append(kept_spans[idx][1])
+            text = re.sub(r"\s+", " ", "".join(parts)).strip()
+            if not text:
+                continue
+            x0 = min(item[0][0] for item in kept_spans)
+            y0 = min(item[0][1] for item in kept_spans)
+            x1 = max(item[0][2] for item in kept_spans)
+            y1 = max(item[0][3] for item in kept_spans)
+            lines_out.append((x0, y0, x1, y1, text))
+    return lines_out
+
+
+def _join_column_lines(col_lines):
+    """合并同一栏内相邻行：根据垂直行距与悬挂缩进恢复仅在真实段落边界插空行."""
+    if not col_lines:
+        return []
+    paras = []
+    cur = col_lines[0][4]
+    prev_x0, prev_y0, prev_x1, prev_y1 = col_lines[0][:4]
+    for x0, y0, x1, y1, txt in col_lines[1:]:
+        prev_h = max(prev_y1 - prev_y0, 6.0)
+        cur_h = max(y1 - y0, 6.0)
+        dy = y0 - prev_y1
+        hanging_reset = (prev_x0 - x0) >= 6.0 and not re.match(r"^(?:and|or|in|of|the|on|for|with|to|pp\.|pages)\b", txt, re.I)
+        sec_boundary = bool(
+            re.fullmatch(r"(?:\d{1,4}\s+)?(?:References|REFERENCES|R\s*EFERENCES|Appendix|APPENDIX)", txt.strip())
+            or re.fullmatch(r"(?:\d{1,4}\s+)?(?:References|REFERENCES|R\s*EFERENCES|Appendix|APPENDIX)", cur.strip())
+            or re.match(r"^(?:A(?:\.1)?\s+[A-Z]|This appendix\b)", txt.strip())
+        )
+        is_para_break = sec_boundary or (dy > max(prev_h, cur_h) * 0.45) or hanging_reset
+        if is_para_break:
+            paras.append(cur)
+            cur = txt
+        else:
+            # 跨行断词连字符处理
+            cur_clean = cur.rstrip()
+            if (cur_clean.endswith("-") or cur_clean.endswith("\u00ad") or cur_clean.endswith("\ufffd")) and re.match(r"^[a-z]", txt):
+                stem_m = re.search(r"([A-Za-z]+)[-–\u00ad\ufffd]$", cur_clean)
+                prefix = stem_m.group(1).lower() if stem_m else ""
+                if prefix in HYPHEN_KEEP_PREFIXES:
+                    cur = cur_clean[:-1] + "-" + txt
+                else:
+                    cur = cur_clean[:-1] + txt
+            else:
+                cur = cur + " " + txt
+        prev_x0, prev_y0, prev_x1, prev_y1 = x0, y0, x1, y1
+    paras.append(cur)
+    return paras
+
+
+def _order_two_column_lines(lines_in, page_width):
+    """按通栏分段 -> 左栏(y0) -> 右栏(y0) 排好整页并按几何段落合并."""
+    if not lines_in:
+        return ""
+    mid_x = page_width * 0.5
+    wide_idx = {
+        i for i, l in enumerate(lines_in)
+        if (l[2] - l[0]) > page_width * 0.56 and l[0] < mid_x - 20 and l[2] > mid_x + 20
+    }
+    narrow = [l for i, l in enumerate(lines_in) if i not in wide_idx]
+    has_two_col = (
+        any(l[2] <= mid_x + 25 for l in narrow)
+        and any(l[0] >= mid_x - 25 for l in narrow)
+        and len(narrow) >= 6
+    )
+    if not has_two_col:
+        ordered = sorted(lines_in, key=lambda l: (round(l[1], 1), round(l[0], 1)))
+        return "\n\n".join(_join_column_lines(ordered))
+
+    wide_lines = sorted((lines_in[i] for i in wide_idx), key=lambda l: l[1])
+    out_chunks = []
+    prev_y = -1e9
+    for wl in wide_lines:
+        band = [l for l in narrow if prev_y <= l[1] < wl[1]]
+        left = sorted((l for l in band if (l[0] + l[2]) * 0.5 <= mid_x), key=lambda l: l[1])
+        right = sorted((l for l in band if (l[0] + l[2]) * 0.5 > mid_x), key=lambda l: l[1])
+        out_chunks.extend(_join_column_lines(left))
+        out_chunks.extend(_join_column_lines(right))
+        out_chunks.append(wl[4])
+        prev_y = wl[3] - 2
+    tail = [l for l in narrow if l[1] >= prev_y]
+    left = sorted((l for l in tail if (l[0] + l[2]) * 0.5 <= mid_x), key=lambda l: l[1])
+    right = sorted((l for l in tail if (l[0] + l[2]) * 0.5 > mid_x), key=lambda l: l[1])
+    out_chunks.extend(_join_column_lines(left))
+    out_chunks.extend(_join_column_lines(right))
+    return "\n\n".join(out_chunks)
+
+
 def extract_pdf_text(pdf_path):
+    """优先使用 PyMuPDF 行级几何去边行号 + 双栏段落重排提取文本；失败再回退 pdftotext."""
+    try:
+        import fitz  # PyMuPDF
+        doc = fitz.open(pdf_path)
+        pages = []
+        for page in doc:
+            lines_clean = _extract_clean_lines(page)
+            pages.append(_order_two_column_lines(lines_clean, page.rect.width))
+        doc.close()
+        joined = "\x0c".join(pages)
+        if joined.strip():
+            return joined
+    except Exception:
+        pass
     try:
         proc = subprocess.run(["pdftotext", pdf_path, "-"], capture_output=True, text=True, errors="ignore")
         if proc.returncode == 0 and proc.stdout.strip():
             return proc.stdout
-    except Exception:
-        pass
-    try:
-        import fitz  # PyMuPDF
-        doc = fitz.open(pdf_path)
-        text = "\x0c".join(page.get_text("text") for page in doc)
-        doc.close()
-        return text
     except Exception as e:
-        print(f"PDF text extraction failed (install poppler or PyMuPDF): {e}", file=sys.stderr)
+        print(f"PDF text extraction failed (install PyMuPDF or poppler): {e}", file=sys.stderr)
         sys.exit(1)
+    print("PDF text extraction produced empty text", file=sys.stderr)
+    sys.exit(1)
 
 
 def print_summary(rep):

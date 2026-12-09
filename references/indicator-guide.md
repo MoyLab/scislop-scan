@@ -71,11 +71,11 @@
   - `YEAR_MISMATCH`：年份差距 >= 2 年（常见于把 arXiv 预印本年份与正式刊出年份混用，或记错年份）；
   - `UNVERIFIED`：三大公开库未高置信匹配（需人工核实是否为刚刊出会议论文、教材/技术报告、非英文文献或拼写错误，还是大模型编造的“幽灵引用”）；
   - `RETRACTED`：OpenAlex 标记该 DOI 已被撤稿，需立刻提醒作者/学生核查替换；
-  - `NON_PAPER_REF`：GitHub 代码库、数据集主页或网页链接，正常跳过学术校验。
+  - `NON_PAPER_REF`：GitHub 代码库、开源许可证（Apache/GPL/OpenRAIL 等）、技术标准（W3C/SPDX/CycloneDX）、法院判例或模型 System Card 等非学术文献条目，不纳入假引用扣分。
 
 ### 7. 隐藏提示词与蜜罐扫描（`prompt_injection`）
 
-- 同时检测：白字/浅灰隐身文字（`white_text`）、极小字号文字（`< 4.5pt` `tiny_text`）、页边裁剪区外文字（`offpage_text`）、零宽字符/Unicode Tag 隐写（`zero_width_chars`）、PDF 不可见渲染（`3 Tr`，已自动豁免扫描版 OCR 底层文字）与隐藏 OCG 图层（`invisible_render_or_ocg`），以及 PDF Info/XMP 元数据注入（`metadata_injection`）。
+- 同时检测：白字/浅灰隐身文字（`white_text`）、极小字号浅色或边缘区域文字（`tiny_text`，已豁免论文缩放对比图中的正常黑色表格微字）、页边裁剪区外文字（`offpage_text`）、零宽字符/Unicode Tag 隐写（`zero_width_chars`）、PDF 不可见渲染（`3 Tr`，已自动豁免扫描版 OCR 底层文字）与隐藏 OCG 图层（`invisible_render_or_ocg`），以及 PDF Info/XMP 元数据注入（`metadata_injection`）。
 - **重要提醒**：部分学术会议/评审平台会在分发的盲审 PDF 页脚自动添加统一浅色文字提示（防 AI 评审蜜罐水印）。检测到 `has_alert` 时应先查看打印片段判断是平台水印还是文档内部夹带，不要直接把平台水印误归咎于学生或论文作者。
 
 ---

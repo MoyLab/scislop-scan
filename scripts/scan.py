@@ -73,7 +73,64 @@ def grade_from_score(score):
     return "F"
 
 
-def score_paper(probe_res, cite_res=None, paper_type="auto"):
+def extract_paper_title(path, probe_res):
+    """提取论文可读标题：优先有效的 PDF Title 元数据，否则读取第 1 页顶部最大字号行."""
+    info = probe_res.get("pdfinfo") or {}
+    meta_title = (info.get("Title") or "").strip()
+    if (
+        len(meta_title) >= 8
+        and not any(k in meta_title.lower() for k in ("anonymous", "untitled", "microsoft word", ".tex", ".pdf", ".dvi"))
+    ):
+        return meta_title[:105]
+    try:
+        import fitz
+        doc = fitz.open(path)
+        if len(doc) == 0:
+            doc.close()
+            return ""
+        page0 = doc[0]
+        top_limit = page0.rect.height * 0.35
+        cands = []
+        for b in page0.get_text("dict").get("blocks", []):
+            for ln in b.get("lines", []):
+                bbox = ln.get("bbox", (0, 0, 0, 0))
+                if bbox[1] > top_limit:
+                    continue
+                spans = [sp for sp in ln.get("spans", []) if (sp.get("text") or "").strip()]
+                if not spans:
+                    continue
+                spans.sort(key=lambda sp: sp.get("bbox", (0, 0, 0, 0))[0])
+                parts = [spans[0].get("text") or ""]
+                for idx in range(1, len(spans)):
+                    prev_sp, cur_sp = spans[idx - 1], spans[idx]
+                    gap = cur_sp.get("bbox", (0, 0, 0, 0))[0] - prev_sp.get("bbox", (0, 0, 0, 0))[2]
+                    sz_ref = max(prev_sp.get("size", 10.0), cur_sp.get("size", 10.0), 6.0)
+                    cur_t = cur_sp.get("text") or ""
+                    if gap > sz_ref * 0.15 and not parts[-1].endswith(" ") and not cur_t.startswith(" "):
+                        parts.append(" ")
+                    parts.append(cur_t)
+                txt = " ".join("".join(parts).split())
+                if len(txt) < 4 or txt.isdigit():
+                    continue
+                if any(txt.lower().startswith(x) for x in ("anonymous", "abstract", "under review", "preprint", "arxiv:")):
+                    continue
+                max_sz = max(sp.get("size", 0) for sp in spans)
+                if max_sz >= 11.5:
+                    cands.append((round(max_sz, 1), bbox[1], txt))
+        doc.close()
+        if cands:
+            peak_sz = max(c[0] for c in cands)
+            title_lines = [c for c in sorted(cands, key=lambda x: x[1]) if c[0] >= peak_sz - 1.5]
+            joined = " ".join(c[2] for c in title_lines[:3])
+            joined = joined.replace("- ", "-")
+            if len(joined) >= 8:
+                return joined[:105]
+    except Exception:
+        pass
+    return ""
+
+
+def score_paper(probe_res, cite_res=None, paper_type="auto", probe_level=None):
     """按 references/scoring-rubric.md 对单篇论文做 6 维百分制打分，返回完整评分结构."""
     tm = probe_res.get("text_metrics") or {}
     ss = tm.get("scislop_struct") or {}
@@ -98,6 +155,7 @@ def score_paper(probe_res, cite_res=None, paper_type="auto"):
     # --- 1. 实验与图件完备度 (20 分) ---
     is_non_empirical = paper_type in ("theory", "survey")
     d1_max = 20
+    abs_nums = tm.get("abstract_num_count", 0) or 0
     if probe_res.get("errors"):
         d1 = 0
         d1_ev = f"PDF 解析失败: {'; '.join(probe_res['errors'])}"
@@ -124,6 +182,11 @@ def score_paper(probe_res, cite_res=None, paper_type="auto"):
         elif figs <= 2:
             d1 -= 2
             reasons1.append(f"图表数量偏少(figs={figs})")
+        if abs_nums >= 3 and figs <= 1 and bitmaps == 0:
+            reasons1.append("摘要包含量化实验数字但正文缺实验图件/章节")
+            action_items.append(
+                "[实验完整性] 摘要报告了多项实验数字，但正文仅检测到 <=1 张图且零位图：核实是否遗漏或删去了实验章节。"
+            )
         if "zero_variance_with_seeds" in flags or (seeds > 0 and pm == 0):
             d1 -= 5
             reasons1.append(f"提及多轮/随机种子(seeds={seeds})但全文 ±=0")
@@ -168,11 +231,15 @@ def score_paper(probe_res, cite_res=None, paper_type="auto"):
     else:
         d2 = 17
         notes2 = ["未提取到标准 t/F/chi2/r 检验表达(stat=0/0，如纯均值±标准差表格属正常覆盖盲区)"]
-        if abs_nums >= 8 and pm == 0:
+        if "seeds_claim_vs_zero_variance" in flags or (not is_non_empirical and seeds > 0 and pm == 0):
+            d2 -= 6
+            notes2.append(f"声称多次/随机种子运行(seeds={seeds})却全篇零 ± 不确定度报告")
+        elif abs_nums >= 8 and pm == 0:
             d2 -= 3
             notes2.append(f"摘要数字密集({abs_nums}处)而正文缺乏 ± 不确定度")
+        d2 = max(0, d2)
         d2_ev = "；".join(notes2)
-        d2_status = "PASS" if d2 >= 16 else "WATCH"
+        d2_status = "PASS" if d2 >= 16 else ("WATCH" if d2 >= 10 else "ALERT")
 
     dims.append({
         "key": "stat_consistency",
@@ -187,16 +254,21 @@ def score_paper(probe_res, cite_res=None, paper_type="auto"):
     # --- 3. 文献真实性与规范性 (20 分; 离线跳过时标记 N/A) ---
     d3_max = 20
     cite_enabled = cite_res is not None
+    try:
+        page_cnt = int(info.get("Pages", 0) or 0)
+    except Exception:
+        page_cnt = 0
     if cite_enabled:
         cc = cite_res.get("counts") or {}
         audited = cite_res.get("audited_count", 0) or 0
-        parsed_cnt = cite_res.get("total_refs_parsed", 0) or refs_est
+        parsed_cnt = max(cite_res.get("total_refs_parsed", 0) or 0, refs_est)
         ver = cc.get("VERIFIED", 0)
         ym = cc.get("YEAR_MISMATCH", 0)
         lc = cc.get("LOW_CONFIDENCE", 0)
         unv = cc.get("UNVERIFIED", 0)
         ret = cc.get("RETRACTED", 0)
         non_p = cc.get("NON_PAPER_REF", 0)
+        eff_audited = max(1, audited - non_p)
 
         d3 = 20
         reasons3 = []
@@ -207,10 +279,10 @@ def score_paper(probe_res, cite_res=None, paper_type="auto"):
             ret_ids = [f"#{r['idx']}" for r in cite_res.get("results", []) if r.get("status") == "RETRACTED"]
             action_items.append(f"[文献核验] 立即要求作者核查并移除/替换已撤稿文献 {', '.join(ret_ids)}。")
         if unv >= 1:
-            pen_unv = min(12, unv * 3) if audited <= 12 else min(12, unv * 2)
+            pen_unv = min(12, unv * 3) if eff_audited <= 12 else min(12, unv * 2)
             d3 -= pen_unv
             unv_ids = [f"#{r['idx']}" for r in cite_res.get("results", []) if r.get("status") == "UNVERIFIED"][:5]
-            reasons3.append(f"{unv}/{audited} 条未能高置信匹配公开库({', '.join(unv_ids)})")
+            reasons3.append(f"{unv}/{eff_audited} 篇学术文献未能高置信匹配公开库({', '.join(unv_ids)})")
             action_items.append(
                 f"[文献核验] 核对未验证条目 {', '.join(unv_ids)}：确认是刚发表论文/专著拼写问题，还是虚构文献。"
             )
@@ -221,12 +293,16 @@ def score_paper(probe_res, cite_res=None, paper_type="auto"):
         if lc >= 1:
             d3 -= min(3, lc)
             reasons3.append(f"{lc} 条标题仅中等相似度匹配")
-        if refs_est < 15:
-            d3 -= 4
-            reasons3.append(f"引用总数偏低(refs~{refs_est})")
-        elif refs_est < 20:
+        if parsed_cnt < 12 and page_cnt >= 4:
+            d3 -= 8
+            reasons3.append(f"参考文献总量极低(refs={parsed_cnt}<12)")
+            action_items.append(f"[文献核验] 全文仅解析出 {parsed_cnt} 条参考文献（远低于常规学术论文 20–80 条）：核查文献综述完备度。")
+        elif parsed_cnt < 15:
+            d3 -= 5
+            reasons3.append(f"引用总数偏低(refs={parsed_cnt})")
+        elif parsed_cnt < 20:
             d3 -= 2
-            reasons3.append(f"引用数偏少(refs~{refs_est})")
+            reasons3.append(f"引用数偏少(refs={parsed_cnt})")
 
         d3 = max(0, d3)
         d3_metrics = f"refs={parsed_cnt}, audited={audited}, VER={ver}, YM={ym}, UNV={unv}, RET={ret}, NON={non_p}"
@@ -314,7 +390,10 @@ def score_paper(probe_res, cite_res=None, paper_type="auto"):
         red_flags.append(f"TORTURED_PHRASES: 命中机器改写短语 ({hits_str})")
         action_items.append(f"[措辞与改写] 核查正文出现的机器改写短语：{hits_str}。")
 
-    if isinstance(stop, (int, float)) and stop < 0.27 and words >= 1000:
+    if "low_stopword_and_low_first_person" in flags:
+        d5 -= 4
+        reasons5.append(f"停用词占比过低且第一人称缺失(stop={stop:.3f}, p1={p1}/1k，高度压缩写作风格)")
+    elif isinstance(stop, (int, float)) and stop < 0.27 and words >= 1000:
         d5 -= 2
         reasons5.append(f"英文功能词占比偏低(stop={stop:.3f}<0.27，呈高度压缩风格)")
     if isinstance(long_w, (int, float)) and long_w > 0.25:
@@ -376,6 +455,10 @@ def score_paper(probe_res, cite_res=None, paper_type="auto"):
     })
 
     # --- 汇总总分（支持 --no-cite 80->100 折算） ---
+    non_pi_flags = [f for f in flags if f != "hidden_text_or_prompt_injection"]
+    if len(non_pi_flags) >= 4:
+        red_flags.append(f"MULTI_LAYER_SLOP_RESONANCE: 多维指标共振异常 ({', '.join(non_pi_flags[:4])})")
+
     raw_sum = sum(d["score"] for d in dims if d["score"] is not None)
     raw_max = sum(d["max_score"] for d in dims if d["score"] is not None)
     total_score = round(raw_sum * 100 / raw_max) if raw_max > 0 else 0
@@ -384,9 +467,14 @@ def score_paper(probe_res, cite_res=None, paper_type="auto"):
     # 结合硬红旗确定最终风险档位
     if probe_res.get("errors"):
         risk_level = "ALERT"
-    elif total_score < 60 or len(red_flags) >= 2 or (has_pi and "injection_phrases" in pi_vecs):
+    elif (
+        total_score < 60
+        or len(red_flags) >= 2
+        or any(rf.startswith("MULTI_LAYER_SLOP_RESONANCE") for rf in red_flags)
+        or (has_pi and "injection_phrases" in pi_vecs)
+    ):
         risk_level = "ALERT"
-    elif total_score < 75 or len(red_flags) == 1:
+    elif total_score < 75 or len(red_flags) == 1 or (not is_non_empirical and abs_nums >= 3 and figs <= 1 and bitmaps == 0):
         risk_level = "WATCH"
     else:
         risk_level = "CLEAR"
@@ -410,6 +498,7 @@ def score_paper(probe_res, cite_res=None, paper_type="auto"):
     return {
         "file": probe_res.get("path", ""),
         "filename": os.path.basename(probe_res.get("path", "")),
+        "paper_title": extract_paper_title(probe_res.get("path", ""), probe_res),
         "paper_type": paper_type,
         "cite_audited": cite_enabled,
         "raw_score": raw_sum,
@@ -460,8 +549,9 @@ def render_markdown(report_bundle):
 
     for i, p in enumerate(papers, 1):
         scale_note = "" if p["cite_audited"] else f"（离线模式按 {p['raw_score']}/{p['raw_max']} 线性折算）"
+        title_str = f"{p['paper_title']} (`{p['filename']}`)" if p.get("paper_title") else p["filename"]
         lines.extend([
-            f"### {i}. {p['filename']}",
+            f"### {i}. {title_str}",
             f"**Score: {p['total_score']}/100 (Grade: {p['grade']} · {p['risk_level']})**{scale_note}",
             "",
             "| 评估维度 | 得分 | 关键实测指标 | 扣分/状态依据 |",
@@ -512,7 +602,7 @@ def main():
     ap.add_argument("--max-refs", type=int, default=25)
     ap.add_argument("--all-refs", action="store_true")
     ap.add_argument("--no-cite", action="store_true", help="Skip online citation verification")
-    ap.add_argument("--workers", type=int, default=3)
+    ap.add_argument("--workers", type=int, default=2)
     ap.add_argument("--out", help="Write Markdown report to file path")
     ap.add_argument("--json", action="store_true", help="Output structured JSON to stdout")
     args = ap.parse_args()
@@ -541,7 +631,9 @@ def main():
             cite_res = cite_mod.audit_text(
                 txt, r["path"], max_refs=args.max_refs, audit_all=args.all_refs, workers=args.workers
             )
-        scored_papers.append(score_paper(r, cite_res=cite_res, paper_type=args.paper_type))
+        scored_papers.append(
+            score_paper(r, cite_res=cite_res, paper_type=args.paper_type, probe_level=probe_mod.classify_level(r))
+        )
 
     cite_desc = (
         "离线跳过联网核验（其余 80 分线性折算至 100 分）"
