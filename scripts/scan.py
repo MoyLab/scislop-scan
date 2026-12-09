@@ -1,0 +1,574 @@
+#!/usr/bin/env python3
+"""SciSlop Scan 统一分析与百分制打分脚本（结合 slop-probe.py 与 citation-audit.py 生成完整审计报告）.
+
+用法:
+    python3 scan.py <pdf_or_dir> [<pdf2> ...] [options]
+
+选项:
+    --paper-type {auto,empirical,theory,survey}  论文类型 (默认 auto; theory/survey 豁免实证图件扣分)
+    --max-refs N                                 每篇核验参考文献条数上限 (默认 25)
+    --all-refs                                   核验全部参考文献
+    --no-cite                                    离线模式：跳过联网参考文献核验（按其余 80 分线性折算）
+    --workers N                                  引用核验并发线程数 (默认 3)
+    --out PATH                                   将 Markdown 报告同时写入指定文件
+    --json                                       输出结构化 JSON（而非 Markdown 报告）
+"""
+import argparse
+import importlib.util
+import json
+import os
+import sys
+from datetime import datetime
+
+
+SCRIPT_DIR = os.path.dirname(os.path.abspath(__file__))
+
+
+def _load_module(name, filename):
+    path = os.path.join(SCRIPT_DIR, filename)
+    spec = importlib.util.spec_from_file_location(name, path)
+    mod = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(mod)
+    return mod
+
+
+def discover_pdfs(targets):
+    """递归收集单篇 PDF 与目录中的所有 PDF，保持去重与确定性排序."""
+    seen = set()
+    pdfs = []
+    for t in targets:
+        if os.path.isdir(t):
+            found = []
+            for root, _, files in os.walk(t):
+                for fn in files:
+                    if fn.lower().endswith(".pdf"):
+                        found.append(os.path.join(root, fn))
+            for p in sorted(found):
+                ap = os.path.abspath(p)
+                if ap not in seen:
+                    seen.add(ap)
+                    pdfs.append(p)
+        elif os.path.isfile(t):
+            if t.lower().endswith(".pdf"):
+                ap = os.path.abspath(t)
+                if ap not in seen:
+                    seen.add(ap)
+                    pdfs.append(t)
+            else:
+                print(f"[WARN] 跳过非 PDF 文件: {t}", file=sys.stderr)
+        else:
+            print(f"[WARN] 路径不存在，跳过: {t}", file=sys.stderr)
+    return pdfs
+
+
+def grade_from_score(score):
+    if score >= 90:
+        return "A"
+    if score >= 75:
+        return "B"
+    if score >= 60:
+        return "C"
+    if score >= 40:
+        return "D"
+    return "F"
+
+
+def score_paper(probe_res, cite_res=None, paper_type="auto"):
+    """按 references/scoring-rubric.md 对单篇论文做 6 维百分制打分，返回完整评分结构."""
+    tm = probe_res.get("text_metrics") or {}
+    ss = tm.get("scislop_struct") or {}
+    st = tm.get("stat_consistency") or {}
+    tp = tm.get("tortured_phrases") or {}
+    pi = probe_res.get("prompt_injection") or {}
+    flags = probe_res.get("quick_flags") or []
+    info = probe_res.get("pdfinfo") or {}
+
+    figs = tm.get("distinct_figures", 0) or 0
+    bitmaps = probe_res.get("bitmap_count", 0) or 0
+    pm = tm.get("plus_minus_count", 0) or 0
+    seeds = tm.get("seeds_mentions", 0) or 0
+    qual = tm.get("qualitative_mentions", 0) or 0
+    refs_est = tm.get("ref_count_est", 0) or 0
+    words = tm.get("word_count", 0) or 0
+
+    red_flags = []
+    action_items = []
+    dims = []
+
+    # --- 1. 实验与图件完备度 (20 分) ---
+    is_non_empirical = paper_type in ("theory", "survey")
+    d1_max = 20
+    if probe_res.get("errors"):
+        d1 = 0
+        d1_ev = f"PDF 解析失败: {'; '.join(probe_res['errors'])}"
+        d1_status = "ALERT"
+    elif is_non_empirical:
+        d1 = 20 if (figs >= 1 or words >= 1500) else 18
+        d1_ev = f"已按 {paper_type} 类型豁免位图与实验曲线扣分"
+        d1_status = "PASS"
+    else:
+        d1 = 20
+        reasons1 = []
+        if bitmaps == 0 and ("empirical_no_bitmaps" in flags or figs > 0 or seeds > 0):
+            d1 -= 10
+            reasons1.append("位图数为 0（如属纯 TikZ/PGFPlots 矢量图或纯理论文章可核实豁免）")
+            action_items.append(
+                "[实验与图件] 正文存在实证迹象但位图计数为 0：请渲染关键图表页确认是否为真实实验曲线/示意图。"
+            )
+        if figs <= 2 and qual == 0 and ("low_figures_no_qualitative" in flags or words >= 2500):
+            d1 -= 6
+            reasons1.append(f"图表较少(figs={figs})且无定性/曲线关键词(qual={qual})")
+            action_items.append(
+                f"[实验与图件] 仅检测到 {figs} 张独立图且缺乏曲线/可视化术语：核查是否缺少训练动态与对比图。"
+            )
+        elif figs <= 2:
+            d1 -= 2
+            reasons1.append(f"图表数量偏少(figs={figs})")
+        if "zero_variance_with_seeds" in flags or (seeds > 0 and pm == 0):
+            d1 -= 5
+            reasons1.append(f"提及多轮/随机种子(seeds={seeds})但全文 ±=0")
+            action_items.append(
+                f"[实验与图件] 提及多次/随机种子运行(seeds={seeds})却未报告 ± 方差或标准差：向作者索要多种子原始日志。"
+            )
+        d1 = max(0, d1)
+        if d1 <= 6 and bitmaps == 0 and (seeds > 0 and pm == 0):
+            red_flags.append("MISSING_EMPIRICAL_ASSETS: 实证声明下同时存在零位图与零方差声明矛盾")
+        d1_ev = "；".join(reasons1) if reasons1 else "图件、位图及误差报告齐全"
+        d1_status = "PASS" if d1 >= 16 else ("WATCH" if d1 >= 10 else "ALERT")
+
+    dims.append({
+        "key": "empirical_assets",
+        "name": "实验与图件完备度",
+        "score": d1,
+        "max_score": d1_max,
+        "metrics": f"figs={figs}, bitmaps={bitmaps}, qual={qual}, ±={pm}, seeds={seeds}",
+        "evidence": d1_ev,
+        "status": d1_status,
+    })
+
+    # --- 2. 统计与数值自洽性 (20 分) ---
+    d2_max = 20
+    checked = st.get("checked", 0) or 0
+    consistent = st.get("consistent", 0) or 0
+    inconsistent = st.get("inconsistent", 0) or 0
+    abs_nums = tm.get("abstract_num_count", 0) or 0
+    if inconsistent >= 1:
+        d2 = 8 if inconsistent == 1 else 2
+        inc_samples = "; ".join(str(x) for x in (st.get("inconsistencies") or [])[:2])
+        d2_ev = f"检测到 {inconsistent}/{checked} 处检验统计量或均值粒度数学矛盾: {inc_samples}"
+        d2_status = "ALERT"
+        red_flags.append(f"STAT_INCONSISTENCY: 检出 {inconsistent} 处统计学/GRIM 数学矛盾")
+        action_items.append(
+            f"[统计自洽] 回原文复算不一致统计式（{inc_samples[:120]}），核实是否为四舍五入、单双尾差异或数据编造。"
+        )
+    elif checked > 0:
+        d2 = 20
+        d2_ev = f"{consistent}/{checked} 处检验统计量与自由度/p值/效应量复算自洽（强正向反证）"
+        d2_status = "PASS"
+    else:
+        d2 = 17
+        notes2 = ["未提取到标准 t/F/chi2/r 检验表达(stat=0/0，如纯均值±标准差表格属正常覆盖盲区)"]
+        if abs_nums >= 8 and pm == 0:
+            d2 -= 3
+            notes2.append(f"摘要数字密集({abs_nums}处)而正文缺乏 ± 不确定度")
+        d2_ev = "；".join(notes2)
+        d2_status = "PASS" if d2 >= 16 else "WATCH"
+
+    dims.append({
+        "key": "stat_consistency",
+        "name": "统计与数值自洽性",
+        "score": d2,
+        "max_score": d2_max,
+        "metrics": f"stat={consistent}/{checked}, incon={inconsistent}, abs_nums={abs_nums}",
+        "evidence": d2_ev,
+        "status": d2_status,
+    })
+
+    # --- 3. 文献真实性与规范性 (20 分; 离线跳过时标记 N/A) ---
+    d3_max = 20
+    cite_enabled = cite_res is not None
+    if cite_enabled:
+        cc = cite_res.get("counts") or {}
+        audited = cite_res.get("audited_count", 0) or 0
+        parsed_cnt = cite_res.get("total_refs_parsed", 0) or refs_est
+        ver = cc.get("VERIFIED", 0)
+        ym = cc.get("YEAR_MISMATCH", 0)
+        lc = cc.get("LOW_CONFIDENCE", 0)
+        unv = cc.get("UNVERIFIED", 0)
+        ret = cc.get("RETRACTED", 0)
+        non_p = cc.get("NON_PAPER_REF", 0)
+
+        d3 = 20
+        reasons3 = []
+        if ret >= 1:
+            d3 -= 15
+            reasons3.append(f"包含 {ret} 篇 OpenAlex 标记已撤稿文献")
+            red_flags.append(f"RETRACTED_CITATION: 参考文献含 {ret} 篇撤稿论文")
+            ret_ids = [f"#{r['idx']}" for r in cite_res.get("results", []) if r.get("status") == "RETRACTED"]
+            action_items.append(f"[文献核验] 立即要求作者核查并移除/替换已撤稿文献 {', '.join(ret_ids)}。")
+        if unv >= 1:
+            pen_unv = min(12, unv * 3) if audited <= 12 else min(12, unv * 2)
+            d3 -= pen_unv
+            unv_ids = [f"#{r['idx']}" for r in cite_res.get("results", []) if r.get("status") == "UNVERIFIED"][:5]
+            reasons3.append(f"{unv}/{audited} 条未能高置信匹配公开库({', '.join(unv_ids)})")
+            action_items.append(
+                f"[文献核验] 核对未验证条目 {', '.join(unv_ids)}：确认是刚发表论文/专著拼写问题，还是虚构文献。"
+            )
+        if ym >= 1:
+            d3 -= min(4, ym * 2)
+            ym_ids = [f"#{r['idx']}" for r in cite_res.get("results", []) if r.get("status") == "YEAR_MISMATCH"][:4]
+            reasons3.append(f"{ym} 条存在>=2年年份偏差({', '.join(ym_ids)})")
+        if lc >= 1:
+            d3 -= min(3, lc)
+            reasons3.append(f"{lc} 条标题仅中等相似度匹配")
+        if refs_est < 15:
+            d3 -= 4
+            reasons3.append(f"引用总数偏低(refs~{refs_est})")
+        elif refs_est < 20:
+            d3 -= 2
+            reasons3.append(f"引用数偏少(refs~{refs_est})")
+
+        d3 = max(0, d3)
+        d3_metrics = f"refs={parsed_cnt}, audited={audited}, VER={ver}, YM={ym}, UNV={unv}, RET={ret}, NON={non_p}"
+        d3_ev = "；".join(reasons3) if reasons3 else f"抽检 {audited} 条全部核验通过且引文量充足"
+        d3_status = "PASS" if d3 >= 16 else ("WATCH" if d3 >= 10 else "ALERT")
+    else:
+        d3 = None
+        d3_metrics = f"refs~{refs_est}, 未联网审计(--no-cite)"
+        d3_ev = "离线模式跳过联网文献核验，本维标记 N/A 并按其余 80 分线性折算"
+        d3_status = "N/A"
+
+    dims.append({
+        "key": "citation_integrity",
+        "name": "文献真实性与规范性",
+        "score": d3,
+        "max_score": d3_max if cite_enabled else 0,
+        "metrics": d3_metrics,
+        "evidence": d3_ev,
+        "status": d3_status,
+    })
+
+    # --- 4. 结构连贯与非冗余性 (15 分) ---
+    d4_max = 15
+    d4 = 15
+    reasons4 = []
+    redund = ss.get("macro_redundancy")
+    endo = ss.get("endophoric_ref_per_1k")
+    orphan = ss.get("orphan_section_ratio")
+    cite_iso = ss.get("citation_isolation_ratio")
+
+    if isinstance(redund, (int, float)):
+        if redund >= 0.45:
+            d4 -= 7
+            reasons4.append(f"跨节 4-gram 复读极高(redund={redund:.2f})")
+            action_items.append(f"[结构冗余] 跨节复读率高达 {redund:.2f}：核查后文是否在反复换词复述摘要与引言结论。")
+        elif redund >= 0.35:
+            d4 -= 4
+            reasons4.append(f"跨节 4-gram 复读偏高(redund={redund:.2f}>=0.35)")
+            action_items.append(f"[结构冗余] 跨节复读率 {redund:.2f}：检查是否存在非定理重述的模板化重复段落。")
+        elif redund >= 0.28:
+            d4 -= 1
+            reasons4.append(f"跨节复读率轻度偏高(redund={redund:.2f})")
+    if isinstance(endo, (int, float)) and endo < 1.5 and words >= 2000:
+        d4 -= 3
+        reasons4.append(f"内指互引稀疏(endo={endo:.2f}/1k<1.5)")
+    if isinstance(orphan, (int, float)) and orphan > 0.60:
+        d4 -= 2
+        reasons4.append(f"孤岛小节偏多(orphan={orphan:.2f})")
+    if isinstance(cite_iso, (int, float)) and cite_iso > 0.72:
+        d4 -= 2
+        reasons4.append(f"孤立/块状堆砌引用占比高(cite_iso={cite_iso:.2f})")
+
+    d4 = max(0, d4)
+    d4_ev = "；".join(reasons4) if reasons4 else "章节衔接与内指互引正常，未见明显空转复读"
+    d4_status = "PASS" if d4 >= 12 else ("WATCH" if d4 >= 8 else "ALERT")
+    dims.append({
+        "key": "structural_coherence",
+        "name": "结构连贯与非冗余性",
+        "score": d4,
+        "max_score": d4_max,
+        "metrics": f"redund={redund if redund is not None else '-'}, endo={endo if endo is not None else '-'}/1k, orphan={orphan if orphan is not None else '-'}, cite_iso={cite_iso if cite_iso is not None else '-'}",
+        "evidence": d4_ev,
+        "status": d4_status,
+    })
+
+    # --- 5. 语言自然度与原创措辞 (15 分) ---
+    d5_max = 15
+    d5 = 15
+    reasons5 = []
+    tp_cnt = tp.get("count", 0) or 0
+    stop = tm.get("stopword_ratio")
+    long_w = tm.get("long_word_ratio")
+    p1 = tm.get("first_person_per_1k")
+
+    if tp_cnt >= 3:
+        d5 -= 13
+        hits_str = ", ".join(f"{h.get('phrase')}({h.get('count')})" for h in (tp.get("hits") or [])[:4])
+        reasons5.append(f"命中 {tp_cnt} 类 PPS 机器改写短语: {hits_str}")
+        red_flags.append(f"TORTURED_PHRASES: 命中 {tp_cnt} 种 paper-mill 机器改写短语 ({hits_str})")
+        action_items.append(f"[措辞与改写] 正文出现异常同义词替换（{hits_str}）：询问作者是否使用了洗稿/机器同义替换工具。")
+    elif tp_cnt >= 1:
+        d5 -= 9
+        hits_str = ", ".join(f"{h.get('phrase')}({h.get('count')})" for h in (tp.get("hits") or [])[:3])
+        reasons5.append(f"命中 {tp_cnt} 类 PPS 机器改写短语: {hits_str}")
+        red_flags.append(f"TORTURED_PHRASES: 命中机器改写短语 ({hits_str})")
+        action_items.append(f"[措辞与改写] 核查正文出现的机器改写短语：{hits_str}。")
+
+    if isinstance(stop, (int, float)) and stop < 0.27 and words >= 1000:
+        d5 -= 2
+        reasons5.append(f"英文功能词占比偏低(stop={stop:.3f}<0.27，呈高度压缩风格)")
+    if isinstance(long_w, (int, float)) and long_w > 0.25:
+        d5 -= 2
+        reasons5.append(f"长词占比偏高(long10={long_w:.3f})")
+
+    d5 = max(0, d5)
+    d5_ev = "；".join(reasons5) if reasons5 else "未命中 PPS 机器改写词库，功能词与长词分布正常"
+    d5_status = "PASS" if d5 >= 12 else ("WATCH" if d5 >= 7 else "ALERT")
+    dims.append({
+        "key": "linguistic_originality",
+        "name": "语言自然度与原创措辞",
+        "score": d5,
+        "max_score": d5_max,
+        "metrics": f"tortured={tp_cnt}, stop={stop if stop is not None else '-'}, long10={long_w if long_w is not None else '-'}, p1={p1 if p1 is not None else '-'}/1k",
+        "evidence": d5_ev,
+        "status": d5_status,
+    })
+
+    # --- 6. 文档安全与工程规范性 (10 分) ---
+    d6_max = 10
+    d6 = 10
+    reasons6 = []
+    has_pi = bool(pi.get("has_alert"))
+    pi_vecs = [
+        k for k in (
+            "injection_phrases", "white_text", "tiny_text",
+            "offpage_text", "zero_width_chars", "invisible_render_or_ocg", "metadata_injection"
+        ) if pi.get(k)
+    ]
+    if has_pi:
+        d6 -= 8
+        reasons6.append(f"检出隐藏文字/指令向量({', '.join(pi_vecs)})，需区分是投稿平台统一防 AI 水印还是异常夹带")
+        red_flags.append(f"PROMPT_INJECTION: 检出 {', '.join(pi_vecs)}")
+        snip = ""
+        for k in pi_vecs:
+            val = pi.get(k)
+            if val:
+                snip = str(val[0])[:110]
+                break
+        action_items.insert(
+            0,
+            f"[文档安全] 检出隐藏提示词或隐形文本({', '.join(pi_vecs)})，样例: {snip} —— 确认是会议平台防 AI 官方水印还是非正常隐藏文本。",
+        )
+
+    d6 = max(0, d6)
+    pages = info.get("Pages", "-")
+    fonts_cnt = probe_res.get("font_count", "-")
+    d6_ev = "；".join(reasons6) if reasons6 else "未见隐藏注入指令、零宽隐写或异常不可见图层"
+    d6_status = "PASS" if d6 >= 9 else ("WATCH" if d6 >= 5 else "ALERT")
+    dims.append({
+        "key": "document_security",
+        "name": "文档安全与工程规范性",
+        "score": d6,
+        "max_score": d6_max,
+        "metrics": f"injection={'ALERT' if has_pi else 'none'}, pages={pages}, fonts={fonts_cnt}",
+        "evidence": d6_ev,
+        "status": d6_status,
+    })
+
+    # --- 汇总总分（支持 --no-cite 80->100 折算） ---
+    raw_sum = sum(d["score"] for d in dims if d["score"] is not None)
+    raw_max = sum(d["max_score"] for d in dims if d["score"] is not None)
+    total_score = round(raw_sum * 100 / raw_max) if raw_max > 0 else 0
+    grade = grade_from_score(total_score)
+
+    # 结合硬红旗确定最终风险档位
+    if probe_res.get("errors"):
+        risk_level = "ALERT"
+    elif total_score < 60 or len(red_flags) >= 2 or (has_pi and "injection_phrases" in pi_vecs):
+        risk_level = "ALERT"
+    elif total_score < 75 or len(red_flags) == 1:
+        risk_level = "WATCH"
+    else:
+        risk_level = "CLEAR"
+
+    # 四查正向反证汇总
+    four_checks = {
+        "stat_consistency": (
+            f"已核实自洽 ({consistent}/{checked})"
+            if checked > 0 and inconsistent == 0
+            else (f"发现 {inconsistent} 处矛盾需核实" if inconsistent > 0 else "未检出标准 t/F/chi2/r 式，需人工核查表内数值")
+        ),
+        "negative_results": "待人工翻阅实验与消融章节核实（排查是否如实报告非显著或劣势设定）",
+        "honest_limitations": "待人工核实 Limitations/Assumptions 章节声明边界",
+        "citation_and_baselines": (
+            f"已联网核验 {cite_res.get('audited_count', 0)} 条（VERIFIED={cite_res.get('counts', {}).get('VERIFIED', 0)}, UNVERIFIED={cite_res.get('counts', {}).get('UNVERIFIED', 0)}, RETRACTED={cite_res.get('counts', {}).get('RETRACTED', 0)}）"
+            if cite_enabled
+            else "离线跳过联网核验（建议使用完整模式或单独运行 citation-audit.py）"
+        ),
+    }
+
+    return {
+        "file": probe_res.get("path", ""),
+        "filename": os.path.basename(probe_res.get("path", "")),
+        "paper_type": paper_type,
+        "cite_audited": cite_enabled,
+        "raw_score": raw_sum,
+        "raw_max": raw_max,
+        "total_score": total_score,
+        "grade": grade,
+        "risk_level": risk_level,
+        "dimensions": dims,
+        "red_flags": red_flags,
+        "four_checks": four_checks,
+        "action_items": action_items,
+        "probe": probe_res,
+        "citation_audit": cite_res,
+    }
+
+
+def render_markdown(report_bundle):
+    papers = report_bundle["papers"]
+    n = len(papers)
+    avg_score = round(sum(p["total_score"] for p in papers) / n, 1) if n else 0
+    scores = [p["total_score"] for p in papers]
+    c_clear = sum(1 for p in papers if p["risk_level"] == "CLEAR")
+    c_watch = sum(1 for p in papers if p["risk_level"] == "WATCH")
+    c_alert = sum(1 for p in papers if p["risk_level"] == "ALERT")
+
+    lines = [
+        "## SciSlop 论文质量与 AI Slop 体检报告",
+        "",
+        "### Summary",
+        f"- 扫描文档数：{n} 篇（检测时间：{report_bundle['generated_at']}，论文类型设定：`{report_bundle['paper_type']}`）",
+        f"- 平均健康度评分：**{avg_score}/100**（最高 {max(scores) if scores else 0} / 最低 {min(scores) if scores else 0}）",
+        f"- 风险分布：`CLEAR` {c_clear} 篇 · `WATCH` {c_watch} 篇 · `ALERT` {c_alert} 篇",
+        f"- 引用核验模式：{report_bundle['cite_mode_desc']}",
+        "",
+    ]
+
+    if n >= 2 and report_bundle.get("cross_paper"):
+        cc = report_bundle["cross_paper"]
+        lines.extend([
+            "### 批量同源交叉检查（Cross-Paper Signals）",
+            "| 检查项 | 实测结果 | 说明 |",
+            "| :--- | :--- | :--- |",
+            f"| PDF Producer 完全一致 | `{cc.get('producer_identical')}` | 若为期刊/会议服务器转档软件（如 PDFlib+PDI）属正常环境噪声 |",
+            f"| 字体子集前缀重合数 | `{cc.get('font_subset_overlap_count')}` | 偏高提示同一排版工程或批量模板导出 |",
+            f"| 编译时间戳间隔（秒） | `{cc.get('creation_gaps_seconds')}` | 极短间隔且同作者群外无关稿件需留意 |",
+            "",
+        ])
+
+    for i, p in enumerate(papers, 1):
+        scale_note = "" if p["cite_audited"] else f"（离线模式按 {p['raw_score']}/{p['raw_max']} 线性折算）"
+        lines.extend([
+            f"### {i}. {p['filename']}",
+            f"**Score: {p['total_score']}/100 (Grade: {p['grade']} · {p['risk_level']})**{scale_note}",
+            "",
+            "| 评估维度 | 得分 | 关键实测指标 | 扣分/状态依据 |",
+            "| :--- | :---: | :--- | :--- |",
+        ])
+        for d in p["dimensions"]:
+            sc_str = "N/A" if d["score"] is None else f"{d['score']}/{d['max_score']}"
+            lines.append(f"| {d['name']} | {sc_str} | `{d['metrics']}` | {d['evidence']} |")
+        lines.append("")
+
+        lines.append("**Red Flags（红旗熔断项）**")
+        if p["red_flags"]:
+            for rf in p["red_flags"]:
+                lines.append(f"- `{rf}`")
+        else:
+            lines.append("- None")
+        lines.append("")
+
+        fc = p["four_checks"]
+        lines.extend([
+            "**四查正向反证（防误杀校准）**",
+            f"- 统计自洽性：{fc['stat_consistency']}",
+            f"- 负面或非显著结果：{fc['negative_results']}",
+            f"- 局限性诚实声明：{fc['honest_limitations']}",
+            f"- 引用与基准活跃度：{fc['citation_and_baselines']}",
+            "",
+        ])
+
+        lines.append("**建议与作者/学生逐条核对清单**")
+        if p["action_items"]:
+            for j, act in enumerate(p["action_items"], 1):
+                lines.append(f"{j}. {act}")
+        else:
+            lines.append("1. 当前自动化定量指标未见明显异常，按常规科研指导或投稿前检查即可。")
+        lines.append("")
+
+    lines.extend([
+        "---",
+        "> 注：本报告基于工程元数据、结构化文本统计、数学自洽复算与公开数据库元数据进行客观预筛，不作为学术不端认定依据；高风险线索请结合原始训练日志、代码与文献原文进一步确认。",
+    ])
+    return "\n".join(lines)
+
+
+def main():
+    ap = argparse.ArgumentParser(description="SciSlop Scan unified analyzer, 100-point scorer, and report generator")
+    ap.add_argument("targets", nargs="+", help="One or more PDF paths or directories containing PDFs")
+    ap.add_argument("--paper-type", choices=("auto", "empirical", "theory", "survey"), default="auto")
+    ap.add_argument("--max-refs", type=int, default=25)
+    ap.add_argument("--all-refs", action="store_true")
+    ap.add_argument("--no-cite", action="store_true", help="Skip online citation verification")
+    ap.add_argument("--workers", type=int, default=3)
+    ap.add_argument("--out", help="Write Markdown report to file path")
+    ap.add_argument("--json", action="store_true", help="Output structured JSON to stdout")
+    args = ap.parse_args()
+
+    pdfs = discover_pdfs(args.targets)
+    if not pdfs:
+        print("未找到任何有效 PDF 文件。", file=sys.stderr)
+        sys.exit(1)
+
+    probe_mod = _load_module("slop_probe", "slop-probe.py")
+    cite_mod = None if args.no_cite else _load_module("citation_audit", "citation-audit.py")
+
+    raw_probes = []
+    for path in pdfs:
+        r = probe_mod.probe_pdf(path)
+        r["quick_flags"] = probe_mod.quick_flags(r)
+        raw_probes.append(r)
+
+    cc = probe_mod.cross_compare(raw_probes) if len(raw_probes) >= 2 else None
+
+    scored_papers = []
+    for r in raw_probes:
+        cite_res = None
+        if cite_mod is not None and not r.get("errors"):
+            txt = cite_mod.extract_pdf_text(r["path"])
+            cite_res = cite_mod.audit_text(
+                txt, r["path"], max_refs=args.max_refs, audit_all=args.all_refs, workers=args.workers
+            )
+        scored_papers.append(score_paper(r, cite_res=cite_res, paper_type=args.paper_type))
+
+    cite_desc = (
+        "离线跳过联网核验（其余 80 分线性折算至 100 分）"
+        if args.no_cite
+        else ("全量参考文献（OpenAlex + Crossref + arXiv）" if args.all_refs else f"每篇至多前 {args.max_refs} 条（OpenAlex + Crossref + arXiv）")
+    )
+    bundle = {
+        "generated_at": datetime.now().isoformat(timespec="seconds"),
+        "paper_type": args.paper_type,
+        "cite_mode_desc": cite_desc,
+        "cross_paper": cc,
+        "papers": scored_papers,
+    }
+
+    md = render_markdown(bundle)
+    if args.out:
+        out_dir = os.path.dirname(os.path.abspath(args.out))
+        if out_dir and not os.path.exists(out_dir):
+            os.makedirs(out_dir, exist_ok=True)
+        with open(args.out, "w", encoding="utf-8") as f:
+            f.write(md + "\n")
+
+    if args.json:
+        print(json.dumps(bundle, ensure_ascii=False, indent=2))
+    else:
+        print(md)
+
+
+if __name__ == "__main__":
+    main()
