@@ -130,8 +130,11 @@ def extract_paper_title(path, probe_res):
     return ""
 
 
+MIN_SCORABLE_WORDS = 300
+
+
 def score_paper(probe_res, cite_res=None, paper_type="auto"):
-    """按 references/scoring-rubric.md 对单篇论文做 6 维百分制打分，返回完整评分结构."""
+    """按 references/scoring-rubric.md 对单篇论文做前置安全门禁 + 五维百分制打分，返回完整评分结构."""
     tm = probe_res.get("text_metrics") or {}
     ss = tm.get("scislop_struct") or {}
     st = tm.get("stat_consistency") or {}
@@ -139,6 +142,8 @@ def score_paper(probe_res, cite_res=None, paper_type="auto"):
     pi = probe_res.get("prompt_injection") or {}
     flags = probe_res.get("quick_flags") or []
     info = probe_res.get("pdfinfo") or {}
+    errs = probe_res.get("errors") or []
+    has_parse_err = bool(errs)
 
     figs = tm.get("distinct_figures", 0) or 0
     bitmaps = probe_res.get("bitmap_count", 0) or 0
@@ -147,6 +152,7 @@ def score_paper(probe_res, cite_res=None, paper_type="auto"):
     qual = tm.get("qualitative_mentions", 0) or 0
     refs_est = tm.get("ref_count_est", 0) or 0
     words = tm.get("word_count", 0) or 0
+    is_short_text = (not has_parse_err) and (words < MIN_SCORABLE_WORDS)
 
     red_flags = []
     action_items = []
@@ -156,24 +162,32 @@ def score_paper(probe_res, cite_res=None, paper_type="auto"):
     is_non_empirical = paper_type in ("theory", "survey")
     d1_max = 20
     abs_nums = tm.get("abstract_num_count", 0) or 0
-    if probe_res.get("errors"):
-        d1 = 0
-        d1_ev = f"PDF 解析失败: {'; '.join(probe_res['errors'])}"
-        d1_status = "ALERT"
+    if has_parse_err:
+        d1 = None
+        d1_max_eff = 0
+        d1_ev = f"PDF 解析失败，跳过本维评分: {'; '.join(errs)}"
+        d1_status = "N/A"
+    elif is_short_text and figs == 0 and bitmaps == 0:
+        d1 = None
+        d1_max_eff = 0
+        d1_ev = f"正文字数不足 {MIN_SCORABLE_WORDS} 词({words}词)且无图件，样本不足以评估实证资产"
+        d1_status = "N/A"
     elif is_non_empirical:
         d1 = 20 if (figs >= 1 or words >= 1500) else 18
+        d1_max_eff = d1_max
         d1_ev = f"已按 {paper_type} 类型豁免位图与实验曲线扣分"
         d1_status = "PASS"
     else:
         d1 = 20
+        d1_max_eff = d1_max
         reasons1 = []
-        if bitmaps == 0 and ("empirical_no_bitmaps" in flags or figs > 0 or seeds > 0):
+        if bitmaps == 0 and ("zero_bitmaps_and_few_figures" in flags or figs > 0 or seeds > 0):
             d1 -= 10
             reasons1.append("位图数为 0（如属纯 TikZ/PGFPlots 矢量图或纯理论文章可核实豁免）")
             action_items.append(
                 "[实验与图件] 正文存在实证迹象但位图计数为 0：请渲染关键图表页确认是否为真实实验曲线/示意图。"
             )
-        if figs <= 2 and qual == 0 and ("low_figures_no_qualitative" in flags or words >= 2500):
+        if figs <= 2 and qual == 0 and ("few_figures" in flags or words >= 2500):
             d1 -= 6
             reasons1.append(f"图表较少(figs={figs})且无定性/曲线关键词(qual={qual})")
             action_items.append(
@@ -187,7 +201,7 @@ def score_paper(probe_res, cite_res=None, paper_type="auto"):
             action_items.append(
                 "[实验完整性] 摘要报告了多项实验数字，但正文仅检测到 <=1 张图且零位图：核实是否遗漏或删去了实验章节。"
             )
-        if "zero_variance_with_seeds" in flags or (seeds > 0 and pm == 0):
+        if "seeds_claim_vs_zero_variance" in flags or (seeds > 0 and pm == 0):
             d1 -= 5
             reasons1.append(f"提及多轮/随机种子(seeds={seeds})但全文 ±=0")
             action_items.append(
@@ -203,7 +217,7 @@ def score_paper(probe_res, cite_res=None, paper_type="auto"):
         "key": "empirical_assets",
         "name": "实验与图件完备度",
         "score": d1,
-        "max_score": d1_max,
+        "max_score": d1_max_eff,
         "metrics": f"figs={figs}, bitmaps={bitmaps}, qual={qual}, ±={pm}, seeds={seeds}",
         "evidence": d1_ev,
         "status": d1_status,
@@ -215,8 +229,19 @@ def score_paper(probe_res, cite_res=None, paper_type="auto"):
     consistent = st.get("consistent", 0) or 0
     inconsistent = st.get("inconsistent", 0) or 0
     abs_nums = tm.get("abstract_num_count", 0) or 0
-    if inconsistent >= 1:
+    if has_parse_err:
+        d2 = None
+        d2_max_eff = 0
+        d2_ev = f"PDF 解析失败，跳过本维评分: {'; '.join(errs)}"
+        d2_status = "N/A"
+    elif is_short_text and checked == 0 and inconsistent == 0:
+        d2 = None
+        d2_max_eff = 0
+        d2_ev = f"正文字数不足 {MIN_SCORABLE_WORDS} 词({words}词)且未提取到统计表达，不参与评分"
+        d2_status = "N/A"
+    elif inconsistent >= 1:
         d2 = 8 if inconsistent == 1 else 2
+        d2_max_eff = d2_max
         inc_samples = "; ".join(str(x) for x in (st.get("inconsistencies") or [])[:2])
         d2_ev = f"检测到 {inconsistent}/{checked} 处检验统计量或均值粒度数学矛盾: {inc_samples}"
         d2_status = "ALERT"
@@ -226,10 +251,12 @@ def score_paper(probe_res, cite_res=None, paper_type="auto"):
         )
     elif checked > 0:
         d2 = 20
+        d2_max_eff = d2_max
         d2_ev = f"{consistent}/{checked} 处检验统计量与自由度/p值/效应量复算自洽（强正向反证）"
         d2_status = "PASS"
     else:
         d2 = 17
+        d2_max_eff = d2_max
         notes2 = ["未提取到标准 t/F/chi2/r 检验表达(stat=0/0，如纯均值±标准差表格属正常覆盖盲区)"]
         if "seeds_claim_vs_zero_variance" in flags or (not is_non_empirical and seeds > 0 and pm == 0):
             d2 -= 6
@@ -245,91 +272,106 @@ def score_paper(probe_res, cite_res=None, paper_type="auto"):
         "key": "stat_consistency",
         "name": "统计与数值自洽性",
         "score": d2,
-        "max_score": d2_max,
+        "max_score": d2_max_eff,
         "metrics": f"stat={consistent}/{checked}, incon={inconsistent}, abs_nums={abs_nums}",
         "evidence": d2_ev,
         "status": d2_status,
     })
 
-    # --- 3. 文献真实性与规范性 (20 分; 离线跳过时标记 N/A) ---
+    # --- 3. 文献真实性与规范性 (20 分; 离线跳过或内容不足时标记 N/A) ---
     d3_max = 20
     cite_enabled = cite_res is not None
     try:
         page_cnt = int(info.get("Pages", 0) or 0)
     except Exception:
         page_cnt = 0
-    if cite_enabled:
+    if has_parse_err:
+        d3 = None
+        d3_max_eff = 0
+        d3_metrics = f"refs=-, PDF解析失败"
+        d3_ev = f"PDF 解析失败，跳过本维评分: {'; '.join(errs)}"
+        d3_status = "N/A"
+    elif cite_enabled:
         cc = cite_res.get("counts") or {}
         audited = cite_res.get("audited_count", 0) or 0
         parsed_cnt = max(cite_res.get("total_refs_parsed", 0) or 0, refs_est)
-        ver = cc.get("VERIFIED", 0)
-        ym = cc.get("YEAR_MISMATCH", 0)
-        lc = cc.get("LOW_CONFIDENCE", 0)
-        unv = cc.get("UNVERIFIED", 0)
-        ret = cc.get("RETRACTED", 0)
-        non_p = cc.get("NON_PAPER_REF", 0)
-        lf = cc.get("LOOKUP_FAILED", 0)
-        eff_audited = max(1, audited - non_p - lf)
+        if is_short_text and parsed_cnt == 0 and audited == 0:
+            d3 = None
+            d3_max_eff = 0
+            d3_metrics = "refs=0, audited=0"
+            d3_ev = f"正文字数不足 {MIN_SCORABLE_WORDS} 词({words}词)且未解析到参考文献，不参与评分"
+            d3_status = "N/A"
+        else:
+            ver = cc.get("VERIFIED", 0)
+            ym = cc.get("YEAR_MISMATCH", 0)
+            lc = cc.get("LOW_CONFIDENCE", 0)
+            unv = cc.get("UNVERIFIED", 0)
+            ret = cc.get("RETRACTED", 0)
+            non_p = cc.get("NON_PAPER_REF", 0)
+            lf = cc.get("LOOKUP_FAILED", 0)
+            eff_audited = max(1, audited - non_p - lf)
 
-        d3 = 20
-        reasons3 = []
-        if ret >= 1:
-            d3 -= 15
-            reasons3.append(f"包含 {ret} 篇 OpenAlex 标记已撤稿文献")
-            red_flags.append(f"RETRACTED_CITATION: 参考文献含 {ret} 篇撤稿论文")
-            ret_ids = [f"#{r['idx']}" for r in cite_res.get("results", []) if r.get("status") == "RETRACTED"]
-            action_items.append(f"[文献核验] 立即要求作者核查并移除/替换已撤稿文献 {', '.join(ret_ids)}。")
-        if unv >= 1:
-            pen_unv = min(12, unv * 3) if eff_audited <= 12 else min(12, unv * 2)
-            d3 -= pen_unv
-            unv_ids = [f"#{r['idx']}" for r in cite_res.get("results", []) if r.get("status") == "UNVERIFIED"][:5]
-            reasons3.append(f"{unv}/{eff_audited} 篇学术文献未能高置信匹配公开库({', '.join(unv_ids)})")
-            action_items.append(
-                f"[文献核验] 核对未验证条目 {', '.join(unv_ids)}：确认是刚发表论文/专著拼写问题，还是虚构文献。"
-            )
-        if lf >= 1:
-            # 限流/超时/5xx 只说明没查成，不算「查无此文」，因此不扣分只提示重跑
-            reasons3.append(f"{lf} 条因网络/限流未完成核验(未计入未验证)")
-            if lf * 2 >= max(1, audited):
+            d3 = 20
+            d3_max_eff = d3_max
+            reasons3 = []
+            if ret >= 1:
+                d3 -= 15
+                reasons3.append(f"包含 {ret} 篇 OpenAlex 标记已撤稿文献")
+                red_flags.append(f"RETRACTED_CITATION: 参考文献含 {ret} 篇撤稿论文")
+                ret_ids = [f"#{r['idx']}" for r in cite_res.get("results", []) if r.get("status") == "RETRACTED"]
+                action_items.append(f"[文献核验] 立即要求作者核查并移除/替换已撤稿文献 {', '.join(ret_ids)}。")
+            if unv >= 1:
+                pen_unv = min(12, unv * 3) if eff_audited <= 12 else min(12, unv * 2)
+                d3 -= pen_unv
+                unv_ids = [f"#{r['idx']}" for r in cite_res.get("results", []) if r.get("status") == "UNVERIFIED"][:5]
+                reasons3.append(f"{unv}/{eff_audited} 篇学术文献未能高置信匹配公开库({', '.join(unv_ids)})")
                 action_items.append(
-                    f"[文献核验] {lf}/{audited} 条核验因限流或网络失败：降低 --workers 或提高超时后重跑，"
-                    f"必要时先用 --no-cite 出离线报告。"
+                    f"[文献核验] 核对未验证条目 {', '.join(unv_ids)}：确认是刚发表论文/专著拼写问题，还是虚构文献。"
                 )
-        if ym >= 1:
-            d3 -= min(4, ym * 2)
-            ym_ids = [f"#{r['idx']}" for r in cite_res.get("results", []) if r.get("status") == "YEAR_MISMATCH"][:4]
-            reasons3.append(f"{ym} 条存在>=2年年份偏差({', '.join(ym_ids)})")
-        if lc >= 1:
-            d3 -= min(3, lc)
-            reasons3.append(f"{lc} 条标题仅中等相似度匹配")
-        if parsed_cnt < 12 and page_cnt >= 4:
-            d3 -= 8
-            reasons3.append(f"参考文献总量极低(refs={parsed_cnt}<12)")
-            action_items.append(f"[文献核验] 全文仅解析出 {parsed_cnt} 条参考文献（远低于常规学术论文 20–80 条）：核查文献综述完备度。")
-        elif parsed_cnt < 15:
-            d3 -= 5
-            reasons3.append(f"引用总数偏低(refs={parsed_cnt})")
-        elif parsed_cnt < 20:
-            d3 -= 2
-            reasons3.append(f"引用数偏少(refs={parsed_cnt})")
+            if lf >= 1:
+                # 限流/超时/5xx 只说明没查成，不算「查无此文」，因此不扣分只提示重跑
+                reasons3.append(f"{lf} 条因网络/限流未完成核验(未计入未验证)")
+                if lf * 2 >= max(1, audited):
+                    action_items.append(
+                        f"[文献核验] {lf}/{audited} 条核验因限流或网络失败：降低 --workers 或提高超时后重跑，"
+                        f"必要时先用 --no-cite 出离线报告。"
+                    )
+            if ym >= 1:
+                d3 -= min(4, ym * 2)
+                ym_ids = [f"#{r['idx']}" for r in cite_res.get("results", []) if r.get("status") == "YEAR_MISMATCH"][:4]
+                reasons3.append(f"{ym} 条存在>=2年年份偏差({', '.join(ym_ids)})")
+            if lc >= 1:
+                d3 -= min(3, lc)
+                reasons3.append(f"{lc} 条标题仅中等相似度匹配")
+            if parsed_cnt < 12 and page_cnt >= 4:
+                d3 -= 8
+                reasons3.append(f"参考文献总量极低(refs={parsed_cnt}<12)")
+                action_items.append(f"[文献核验] 全文仅解析出 {parsed_cnt} 条参考文献（远低于常规学术论文 20–80 条）：核查文献综述完备度。")
+            elif parsed_cnt < 15:
+                d3 -= 5
+                reasons3.append(f"引用总数偏低(refs={parsed_cnt})")
+            elif parsed_cnt < 20:
+                d3 -= 2
+                reasons3.append(f"引用数偏少(refs={parsed_cnt})")
 
-        d3 = max(0, d3)
-        d3_metrics = f"refs={parsed_cnt}, audited={audited}, VER={ver}, YM={ym}, UNV={unv}, RET={ret}, NON={non_p}, LF={lf}"
-        d3_ev = "；".join(reasons3) if reasons3 else f"抽检 {audited} 条全部核验通过且引文量充足"
-        d3_status = "PASS" if d3 >= 16 else ("WATCH" if d3 >= 10 else "ALERT")
-        if lf >= 1 and lf * 2 >= max(1, audited) and d3_status == "PASS":
-            d3_status = "WATCH"
+            d3 = max(0, d3)
+            d3_metrics = f"refs={parsed_cnt}, audited={audited}, VER={ver}, YM={ym}, UNV={unv}, RET={ret}, NON={non_p}, LF={lf}"
+            d3_ev = "；".join(reasons3) if reasons3 else f"抽检 {audited} 条全部核验通过且引文量充足"
+            d3_status = "PASS" if d3 >= 16 else ("WATCH" if d3 >= 10 else "ALERT")
+            if lf >= 1 and lf * 2 >= max(1, audited) and d3_status == "PASS":
+                d3_status = "WATCH"
     else:
         d3 = None
+        d3_max_eff = 0
         d3_metrics = f"refs~{refs_est}, 未联网审计(--no-cite)"
-        d3_ev = "离线模式跳过联网文献核验，本维标记 N/A 并按其余 80 分线性折算"
+        d3_ev = "离线模式跳过联网文献核验，本维标记 N/A 并按其余可评维度线性折算"
         d3_status = "N/A"
 
     dims.append({
         "key": "citation_integrity",
         "name": "文献真实性与规范性",
         "score": d3,
-        "max_score": d3_max if cite_enabled else 0,
+        "max_score": d3_max_eff,
         "metrics": d3_metrics,
         "evidence": d3_ev,
         "status": d3_status,
@@ -337,43 +379,56 @@ def score_paper(probe_res, cite_res=None, paper_type="auto"):
 
     # --- 4. 结构连贯与非冗余性 (15 分) ---
     d4_max = 15
-    d4 = 15
-    reasons4 = []
     redund = ss.get("macro_redundancy")
     endo = ss.get("endophoric_ref_per_1k")
     orphan = ss.get("orphan_section_ratio")
     cite_iso = ss.get("citation_isolation_ratio")
+    struct_missing = redund is None and endo is None and orphan is None and cite_iso is None
+    if has_parse_err:
+        d4 = None
+        d4_max_eff = 0
+        d4_ev = f"PDF 解析失败，跳过本维评分: {'; '.join(errs)}"
+        d4_status = "N/A"
+    elif is_short_text or struct_missing:
+        d4 = None
+        d4_max_eff = 0
+        d4_ev = f"正文字数不足 {MIN_SCORABLE_WORDS} 词或章节结构信号全为空，不参与评分"
+        d4_status = "N/A"
+    else:
+        d4 = 15
+        d4_max_eff = d4_max
+        reasons4 = []
+        if isinstance(redund, (int, float)):
+            if redund >= 0.45:
+                d4 -= 7
+                reasons4.append(f"跨节 4-gram 复读极高(redund={redund:.2f})")
+                action_items.append(f"[结构冗余] 跨节复读率高达 {redund:.2f}：核查后文是否在反复换词复述摘要与引言结论。")
+            elif redund >= 0.35:
+                d4 -= 4
+                reasons4.append(f"跨节 4-gram 复读偏高(redund={redund:.2f}>=0.35)")
+                action_items.append(f"[结构冗余] 跨节复读率 {redund:.2f}：检查是否存在非定理重述的模板化重复段落。")
+            elif redund >= 0.28:
+                d4 -= 1
+                reasons4.append(f"跨节复读率轻度偏高(redund={redund:.2f})")
+        if isinstance(endo, (int, float)) and endo < 1.5 and words >= 2000:
+            d4 -= 3
+            reasons4.append(f"内指互引稀疏(endo={endo:.2f}/1k<1.5)")
+        if isinstance(orphan, (int, float)) and orphan > 0.60:
+            d4 -= 2
+            reasons4.append(f"孤岛小节偏多(orphan={orphan:.2f})")
+        if isinstance(cite_iso, (int, float)) and cite_iso > 0.72:
+            d4 -= 2
+            reasons4.append(f"孤立/块状堆砌引用占比高(cite_iso={cite_iso:.2f})")
 
-    if isinstance(redund, (int, float)):
-        if redund >= 0.45:
-            d4 -= 7
-            reasons4.append(f"跨节 4-gram 复读极高(redund={redund:.2f})")
-            action_items.append(f"[结构冗余] 跨节复读率高达 {redund:.2f}：核查后文是否在反复换词复述摘要与引言结论。")
-        elif redund >= 0.35:
-            d4 -= 4
-            reasons4.append(f"跨节 4-gram 复读偏高(redund={redund:.2f}>=0.35)")
-            action_items.append(f"[结构冗余] 跨节复读率 {redund:.2f}：检查是否存在非定理重述的模板化重复段落。")
-        elif redund >= 0.28:
-            d4 -= 1
-            reasons4.append(f"跨节复读率轻度偏高(redund={redund:.2f})")
-    if isinstance(endo, (int, float)) and endo < 1.5 and words >= 2000:
-        d4 -= 3
-        reasons4.append(f"内指互引稀疏(endo={endo:.2f}/1k<1.5)")
-    if isinstance(orphan, (int, float)) and orphan > 0.60:
-        d4 -= 2
-        reasons4.append(f"孤岛小节偏多(orphan={orphan:.2f})")
-    if isinstance(cite_iso, (int, float)) and cite_iso > 0.72:
-        d4 -= 2
-        reasons4.append(f"孤立/块状堆砌引用占比高(cite_iso={cite_iso:.2f})")
+        d4 = max(0, d4)
+        d4_ev = "；".join(reasons4) if reasons4 else "章节衔接与内指互引正常，未见明显空转复读"
+        d4_status = "PASS" if d4 >= 12 else ("WATCH" if d4 >= 8 else "ALERT")
 
-    d4 = max(0, d4)
-    d4_ev = "；".join(reasons4) if reasons4 else "章节衔接与内指互引正常，未见明显空转复读"
-    d4_status = "PASS" if d4 >= 12 else ("WATCH" if d4 >= 8 else "ALERT")
     dims.append({
         "key": "structural_coherence",
         "name": "结构连贯与非冗余性",
         "score": d4,
-        "max_score": d4_max,
+        "max_score": d4_max_eff,
         "metrics": f"redund={redund if redund is not None else '-'}, endo={endo if endo is not None else '-'}/1k, orphan={orphan if orphan is not None else '-'}, cite_iso={cite_iso if cite_iso is not None else '-'}",
         "evidence": d4_ev,
         "status": d4_status,
@@ -381,8 +436,6 @@ def score_paper(probe_res, cite_res=None, paper_type="auto"):
 
     # --- 5. 语言自然度与原创措辞 (25 分) ---
     d5_max = 25
-    d5 = 25
-    reasons5 = []
     tp_cnt = tp.get("count", 0) or 0
     stop = tm.get("stopword_ratio")
     long_w = tm.get("long_word_ratio")
@@ -390,72 +443,88 @@ def score_paper(probe_res, cite_res=None, paper_type="auto"):
     ps = tm.get("prose_slop") or {}
     ps_sigs = ps.get("signals") or []
     prose_slop_warning = False
+    lang_signals_missing = tp_cnt == 0 and stop is None and long_w is None and not ps_sigs
 
-    if tp_cnt >= 3:
-        d5 -= 22
-        hits_str = ", ".join(f"{h.get('phrase')}({h.get('count')})" for h in (tp.get("hits") or [])[:4])
-        reasons5.append(f"命中 {tp_cnt} 类 PPS 机器改写短语: {hits_str}")
-        red_flags.append(f"TORTURED_PHRASES: 命中 {tp_cnt} 种 paper-mill 机器改写短语 ({hits_str})")
-        action_items.append(f"[措辞与改写] 正文出现异常同义词替换（{hits_str}）：询问作者是否使用了洗稿/机器同义替换工具。")
-    elif tp_cnt >= 1:
-        d5 -= 15
-        hits_str = ", ".join(f"{h.get('phrase')}({h.get('count')})" for h in (tp.get("hits") or [])[:3])
-        reasons5.append(f"命中 {tp_cnt} 类 PPS 机器改写短语: {hits_str}")
-        red_flags.append(f"TORTURED_PHRASES: 命中机器改写短语 ({hits_str})")
-        action_items.append(f"[措辞与改写] 核查正文出现的机器改写短语：{hits_str}。")
+    if has_parse_err:
+        d5 = None
+        d5_max_eff = 0
+        d5_ev = f"PDF 解析失败，跳过本维评分: {'; '.join(errs)}"
+        d5_status = "N/A"
+    elif (is_short_text and tp_cnt == 0) or lang_signals_missing:
+        d5 = None
+        d5_max_eff = 0
+        d5_ev = f"正文字数不足 {MIN_SCORABLE_WORDS} 词({words}词)或文本统计信号缺失，不参与语言自然度评分"
+        d5_status = "N/A"
+    else:
+        d5 = 25
+        d5_max_eff = d5_max
+        reasons5 = []
+        if tp_cnt >= 3:
+            d5 -= 22
+            hits_str = ", ".join(f"{h.get('phrase')}({h.get('count')})" for h in (tp.get("hits") or [])[:4])
+            reasons5.append(f"命中 {tp_cnt} 类 PPS 机器改写短语: {hits_str}")
+            red_flags.append(f"TORTURED_PHRASES: 命中 {tp_cnt} 种 paper-mill 机器改写短语 ({hits_str})")
+            action_items.append(f"[措辞与改写] 正文出现异常同义词替换（{hits_str}）：询问作者是否使用了洗稿/机器同义替换工具。")
+        elif tp_cnt >= 1:
+            d5 -= 15
+            hits_str = ", ".join(f"{h.get('phrase')}({h.get('count')})" for h in (tp.get("hits") or [])[:3])
+            reasons5.append(f"命中 {tp_cnt} 类 PPS 机器改写短语: {hits_str}")
+            red_flags.append(f"TORTURED_PHRASES: 命中机器改写短语 ({hits_str})")
+            action_items.append(f"[措辞与改写] 核查正文出现的机器改写短语：{hits_str}。")
 
-    if "low_stopword_and_low_first_person" in flags:
-        d5 -= 6
-        reasons5.append(f"停用词占比过低且第一人称缺失(stop={stop:.3f}, p1={p1}/1k，高度压缩写作风格)")
-    elif isinstance(stop, (int, float)) and stop < 0.27 and words >= 1000:
-        d5 -= 3
-        reasons5.append(f"英文功能词占比偏低(stop={stop:.3f}<0.27，呈高度压缩风格)")
-    if isinstance(long_w, (int, float)) and long_w > 0.25:
-        d5 -= 3
-        reasons5.append(f"长词占比偏高(long10={long_w:.3f})")
+        if "low_stopword_and_low_first_person" in flags:
+            d5 -= 6
+            reasons5.append(f"停用词占比过低且第一人称缺失(stop={stop:.3f}, p1={p1}/1k，高度压缩写作风格)")
+        elif isinstance(stop, (int, float)) and stop < 0.27 and words >= 1000:
+            d5 -= 3
+            reasons5.append(f"英文功能词占比偏低(stop={stop:.3f}<0.27，呈高度压缩风格)")
+        if isinstance(long_w, (int, float)) and long_w > 0.25:
+            d5 -= 3
+            reasons5.append(f"长词占比偏高(long10={long_w:.3f})")
 
-    # 现代 LLM 学术润色腔（Prose Slop）检测与扣分（单项扣分汇总上限 15 分）
-    ps_pen = 0
-    ps_notes = []
-    if "ai_buzzwords_high" in ps_sigs:
-        ps_pen += 5
-        ex_str = ", ".join(ps.get("ai_buzzwords_examples") or [])
-        ps_notes.append(f"LLM润色热词偏高({ps.get('ai_buzzwords_per_1k')}/1k: {ex_str})")
-    if "participle_tail_high" in ps_sigs:
-        ps_pen += 4
-        pt_ex = ", ".join(ps.get("participle_tail_examples") or [])
-        ps_notes.append(f"逗号分词结果尾偏高({ps.get('participle_tail_per_1k')}/1k: {pt_ex})")
-    if "neg_parallelism_high" in ps_sigs:
-        ps_pen += 3
-        ps_notes.append(f"否定对偶模板偏高({ps.get('neg_parallelism_per_1k')}/1k)")
-    if "mid_colon_or_semi_high" in ps_sigs:
-        ps_pen += 2
-        ps_notes.append(f"句中冒号/分号拼接偏高(colon={ps.get('mid_colon_per_1k')}/1k, semi={ps.get('semicolon_per_1k')}/1k)")
-    if "hyphen_stacking_high" in ps_sigs:
-        ps_pen += 4
-        ps_notes.append(f"连字符前置定语堆叠({ps.get('hyphen_compound_per_1k')}/1k)")
+        # 现代 LLM 学术润色腔（Prose Slop）检测与扣分（单项扣分汇总上限 15 分）
+        ps_pen = 0
+        ps_notes = []
+        if "ai_buzzwords_high" in ps_sigs:
+            ps_pen += 5
+            ex_str = ", ".join(ps.get("ai_buzzwords_examples") or [])
+            ps_notes.append(f"LLM润色热词偏高({ps.get('ai_buzzwords_per_1k')}/1k: {ex_str})")
+        if "participle_tail_high" in ps_sigs:
+            ps_pen += 4
+            pt_ex = ", ".join(ps.get("participle_tail_examples") or [])
+            ps_notes.append(f"逗号分词结果尾偏高({ps.get('participle_tail_per_1k')}/1k: {pt_ex})")
+        if "neg_parallelism_high" in ps_sigs:
+            ps_pen += 3
+            ps_notes.append(f"否定对偶模板偏高({ps.get('neg_parallelism_per_1k')}/1k)")
+        if "mid_colon_or_semi_high" in ps_sigs:
+            ps_pen += 2
+            ps_notes.append(f"句中冒号/分号拼接偏高(colon={ps.get('mid_colon_per_1k')}/1k, semi={ps.get('semicolon_per_1k')}/1k)")
+        if "hyphen_stacking_high" in ps_sigs:
+            ps_pen += 4
+            ps_notes.append(f"连字符前置定语堆叠({ps.get('hyphen_compound_per_1k')}/1k)")
 
-    if ps_pen > 0:
-        ps_pen = min(15, ps_pen)
-        d5 -= ps_pen
-        reasons5.extend(ps_notes)
-    if len(ps_sigs) >= 3:
-        prose_slop_warning = True
-        ex_list = ", ".join(ps.get("ai_buzzwords_examples") or [])
-        action_items.append(
-            f"[行文润色腔] 命中多项 LLM 学术润色腔指标({', '.join(ps_sigs)}；热词样例: {ex_list or 'none'}；"
-            f"分词结果尾 {ps.get('participle_tail_count', 0)} 处；否定对偶 {ps.get('neg_parallelism_count', 0)} 处)："
-            f"建议对正文逐句去 AI 味精修（拆解分词结果尾与套话词），实证数据本身不受影响。"
-        )
+        if ps_pen > 0:
+            ps_pen = min(15, ps_pen)
+            d5 -= ps_pen
+            reasons5.extend(ps_notes)
+        if len(ps_sigs) >= 3:
+            prose_slop_warning = True
+            ex_list = ", ".join(ps.get("ai_buzzwords_examples") or [])
+            action_items.append(
+                f"[行文润色腔] 命中多项 LLM 学术润色腔指标({', '.join(ps_sigs)}；热词样例: {ex_list or 'none'}；"
+                f"分词结果尾 {ps.get('participle_tail_count', 0)} 处；否定对偶 {ps.get('neg_parallelism_count', 0)} 处)："
+                f"建议对正文逐句去 AI 味精修（拆解分词结果尾与套话词），实证数据本身不受影响。"
+            )
 
-    d5 = max(0, d5)
-    d5_ev = "；".join(reasons5) if reasons5 else "未命中 PPS 洗稿词库与现代 LLM 润色腔阈值，措辞自然"
-    d5_status = "PASS" if d5 >= 19 else ("WATCH" if d5 >= 12 else "ALERT")
+        d5 = max(0, d5)
+        d5_ev = "；".join(reasons5) if reasons5 else "未命中 PPS 洗稿词库与现代 LLM 润色腔阈值，措辞自然"
+        d5_status = "PASS" if d5 >= 19 else ("WATCH" if d5 >= 12 else "ALERT")
+
     dims.append({
         "key": "linguistic_originality",
         "name": "语言自然度与原创措辞",
         "score": d5,
-        "max_score": d5_max,
+        "max_score": d5_max_eff,
         "metrics": (
             f"tortured={tp_cnt}, ai_w={ps.get('ai_buzzwords_per_1k', '-')}/1k, "
             f"part={ps.get('participle_tail_per_1k', '-')}/1k, neg={ps.get('neg_parallelism_per_1k', '-')}/1k, "
@@ -476,7 +545,23 @@ def score_paper(probe_res, cite_res=None, paper_type="auto"):
     pages = info.get("Pages", "-")
     fonts_cnt = probe_res.get("font_count", "-")
     partial = probe_res.get("probe_partial") or []
-    if has_pi:
+    if has_parse_err:
+        err_str = "; ".join(errs)
+        red_flags.insert(0, f"UNREADABLE_PDF: PDF 解析失败 ({err_str})")
+        action_items.insert(
+            0,
+            f"[文件解析] PDF 无法解析（{err_str}）：请确认文件未损坏、未加密或并非 0 字节空文件。",
+        )
+        security_gate = {
+            "status": "ALERT",
+            "vectors": [],
+            "snippet": "",
+            "pages": pages,
+            "fonts": fonts_cnt,
+            "partial_signals": partial,
+            "evidence": f"PDF 解析失败，无法完成安全门禁检测: {err_str}",
+        }
+    elif has_pi:
         snip = ""
         for k in pi_vecs:
             val = pi.get(k)
@@ -518,19 +603,35 @@ def score_paper(probe_res, cite_res=None, paper_type="auto"):
     )
     dims = [d for k in dim_order for d in dims if d["key"] == k]
 
-    # --- 汇总总分（支持 --no-cite 80->100 折算） ---
+    # --- 汇总总分（支持 --no-cite 与覆盖率地板折算；无有效维度时不给虚高分） ---
     non_pi_flags = [f for f in flags if f != "hidden_text_or_prompt_injection"]
     if len(non_pi_flags) >= 4:
         red_flags.append(f"MULTI_LAYER_SLOP_RESONANCE: 多维指标共振异常 ({', '.join(non_pi_flags[:4])})")
 
     raw_sum = sum(d["score"] for d in dims if d["score"] is not None)
     raw_max = sum(d["max_score"] for d in dims if d["score"] is not None)
-    total_score = round(raw_sum * 100 / raw_max) if raw_max > 0 else 0
-    grade = grade_from_score(total_score)
+    if has_parse_err:
+        total_score = None
+        grade = "N/A"
+        score_status = "UNREADABLE"
+    elif raw_max > 0:
+        total_score = round(raw_sum * 100 / raw_max)
+        grade = grade_from_score(total_score)
+        score_status = "SCORED"
+    else:
+        total_score = None
+        grade = "N/A"
+        score_status = "INSUFFICIENT_TEXT"
+        action_items.insert(
+            0,
+            f"[文本不足] 仅提取到 {words} 词且缺少可评估信号：可能是纯图片扫描件、封面页或极短骨架稿，请先 OCR 或补充正文后再扫描。",
+        )
 
-    # 结合安全门禁、硬红旗与现代 LLM 润色腔确定最终风险档位
-    if probe_res.get("errors") or has_pi:
+    # 结合安全门禁、硬红旗、实证资产重度缺失与现代 LLM 润色腔确定最终风险档位
+    if has_parse_err or has_pi:
         risk_level = "ALERT"
+    elif total_score is None:
+        risk_level = "WATCH"
     elif (
         total_score < 60
         or len(red_flags) >= 2
@@ -541,6 +642,7 @@ def score_paper(probe_res, cite_res=None, paper_type="auto"):
         total_score < 75
         or len(red_flags) == 1
         or prose_slop_warning
+        or (not is_non_empirical and d1 is not None and d1 <= 6)
         or (not is_non_empirical and abs_nums >= 3 and figs <= 1 and bitmaps == 0)
     ):
         risk_level = "WATCH"
@@ -557,10 +659,10 @@ def score_paper(probe_res, cite_res=None, paper_type="auto"):
     dual_track = {
         "empirical_score": emp_score,
         "empirical_max": emp_max,
-        "empirical_pct": round(emp_score * 100 / emp_max) if emp_max else 0,
+        "empirical_pct": round(emp_score * 100 / emp_max) if emp_max else None,
         "prose_score": prose_score,
         "prose_max": prose_max,
-        "prose_pct": round(prose_score * 100 / prose_max) if prose_max else 0,
+        "prose_pct": round(prose_score * 100 / prose_max) if prose_max else None,
         "prose_slop_warning": prose_slop_warning,
     }
 
@@ -577,8 +679,8 @@ def score_paper(probe_res, cite_res=None, paper_type="auto"):
             f"已联网核验 {cite_res.get('audited_count', 0)} 条（VERIFIED={cite_res.get('counts', {}).get('VERIFIED', 0)}, UNVERIFIED={cite_res.get('counts', {}).get('UNVERIFIED', 0)}, RETRACTED={cite_res.get('counts', {}).get('RETRACTED', 0)}"
             + (f", LOOKUP_FAILED={cite_res.get('counts', {}).get('LOOKUP_FAILED', 0)}" if cite_res.get("counts", {}).get("LOOKUP_FAILED", 0) else "")
             + "）"
-            if cite_enabled
-            else "离线跳过联网核验（建议使用完整模式或单独运行 citation-audit.py）"
+            if cite_enabled and not has_parse_err
+            else ("PDF 解析失败，未核验参考文献" if has_parse_err else "离线跳过联网核验（建议使用完整模式或单独运行 citation-audit.py）")
         ),
     }
 
@@ -588,6 +690,7 @@ def score_paper(probe_res, cite_res=None, paper_type="auto"):
         "paper_title": extract_paper_title(probe_res.get("path", ""), probe_res),
         "paper_type": paper_type,
         "cite_audited": cite_enabled,
+        "score_status": score_status,
         "raw_score": raw_sum,
         "raw_max": raw_max,
         "total_score": total_score,
@@ -607,19 +710,27 @@ def score_paper(probe_res, cite_res=None, paper_type="auto"):
 def render_markdown(report_bundle):
     papers = report_bundle["papers"]
     n = len(papers)
-    avg_score = round(sum(p["total_score"] for p in papers) / n, 1) if n else 0
-    scores = [p["total_score"] for p in papers]
+    scores = [p["total_score"] for p in papers if p.get("total_score") is not None]
+    avg_score = round(sum(scores) / len(scores), 1) if scores else None
+    unscored_cnt = n - len(scores)
     c_clear = sum(1 for p in papers if p["risk_level"] == "CLEAR")
     c_watch = sum(1 for p in papers if p["risk_level"] == "WATCH")
     c_alert = sum(1 for p in papers if p["risk_level"] == "ALERT")
     c_sg_alert = sum(1 for p in papers if (p.get("security_gate") or {}).get("status") == "ALERT")
+
+    if avg_score is not None:
+        score_summary = f"**{avg_score}/100**（最高 {max(scores)} / 最低 {min(scores)}）"
+        if unscored_cnt > 0:
+            score_summary += f"（另 {unscored_cnt} 篇无法解析或内容不足未计入均分）"
+    else:
+        score_summary = "**N/A**（无有效可评分稿件：文档无法解析或有效正文不足）"
 
     lines = [
         "## SciSlop 论文质量与 AI Slop 体检报告",
         "",
         "### Summary",
         f"- 扫描文档数：{n} 篇（检测时间：{report_bundle['generated_at']}，论文类型设定：`{report_bundle['paper_type']}`）",
-        f"- 平均健康度评分：**{avg_score}/100**（最高 {max(scores) if scores else 0} / 最低 {min(scores) if scores else 0}）",
+        f"- 平均健康度评分：{score_summary}",
         f"- 风险分布：`CLEAR` {c_clear} 篇 · `WATCH` {c_watch} 篇 · `ALERT` {c_alert} 篇（前置安全门禁触发：`{c_sg_alert}` 篇）",
         f"- 引用核验模式：{report_bundle['cite_mode_desc']}",
         "",
@@ -638,16 +749,30 @@ def render_markdown(report_bundle):
         ])
 
     for i, p in enumerate(papers, 1):
-        scale_note = "" if p["cite_audited"] else f"（离线模式按 {p['raw_score']}/{p['raw_max']} 线性折算）"
         title_str = f"{p['paper_title']} (`{p['filename']}`)" if p.get("paper_title") else p["filename"]
+        if p.get("total_score") is None:
+            head_score = f"**Score: N/A ({p.get('score_status', 'UNSCORABLE')} · {p['risk_level']})**"
+        else:
+            scale_note = ""
+            if not p["cite_audited"]:
+                scale_note = f"（离线模式按 {p['raw_score']}/{p['raw_max']} 线性折算）"
+            elif p.get("raw_max", 100) < 100:
+                scale_note = f"（按可评维度 {p['raw_score']}/{p['raw_max']} 线性折算）"
+            head_score = f"**Score: {p['total_score']}/100 (Grade: {p['grade']} · {p['risk_level']})**{scale_note}"
+
         dt = p.get("dual_track") or {}
         sg = p.get("security_gate") or {}
         sg_status = sg.get("status", "PASS")
-        if sg_status == "ALERT":
+        if sg_status == "ALERT" and sg.get("vectors"):
             sg_vecs = ", ".join(sg.get("vectors") or [])
             sg_line = (
                 f"> **Security Gate: `ALERT`** — 检出隐藏文字/指令向量 (`{sg_vecs}`) · "
                 f"pages={sg.get('pages', '-')}, fonts={sg.get('fonts', '-')}（**不计入 100 分，发现即触发高危预警**）"
+            )
+        elif sg_status == "ALERT":
+            sg_line = (
+                f"> **Security Gate: `ALERT`** — {sg.get('evidence', 'PDF 解析失败，无法完成安全门禁检测')} · "
+                f"pages={sg.get('pages', '-')}, fonts={sg.get('fonts', '-')}"
             )
         else:
             sg_line = (
@@ -656,19 +781,30 @@ def render_markdown(report_bundle):
             )
         if sg.get("partial_signals"):
             sg_line += f"（**探测降级**：未取到 {', '.join(sg['partial_signals'])} 信号，相关维度评估与跨稿核对可能失真）"
+
+        emp_max = dt.get("empirical_max", 0) or 0
+        prose_max = dt.get("prose_max", 0) or 0
+        emp_str = (
+            f"**{dt.get('empirical_score', 0)}/{emp_max} ({dt.get('empirical_pct')}%)**"
+            if emp_max > 0 and dt.get("empirical_pct") is not None
+            else "**N/A**"
+        )
+        prose_str = (
+            f"**{dt.get('prose_score', 0)}/{prose_max} ({dt.get('prose_pct')}%)**"
+            if prose_max > 0 and dt.get("prose_pct") is not None
+            else "**N/A**"
+        )
         track_note = ""
-        if dt.get("prose_slop_warning") and dt.get("empirical_pct", 0) >= 75:
+        if dt.get("prose_slop_warning") and (dt.get("empirical_pct") or 0) >= 75:
             track_note = "（**`PROSE_SLOP_WARNING`**：实证基础稳健，但正文存在明显 LLM 润色腔，建议去 AI 味精修）"
         elif dt.get("prose_slop_warning"):
             track_note = "（**`PROSE_SLOP_WARNING`**：正文存在明显 LLM 润色腔）"
+
         lines.extend([
             f"### {i}. {title_str}",
-            f"**Score: {p['total_score']}/100 (Grade: {p['grade']} · {p['risk_level']})**{scale_note}",
+            head_score,
             sg_line,
-            (
-                f"> 双轨拆解：实证与真实性 **{dt.get('empirical_score', 0)}/{dt.get('empirical_max', 60)} ({dt.get('empirical_pct', 0)}%)** "
-                f"· 行文与原创度 **{dt.get('prose_score', 0)}/{dt.get('prose_max', 40)} ({dt.get('prose_pct', 0)}%)**{track_note}"
-            ),
+            f"> 双轨拆解：实证与真实性 {emp_str} · 行文与原创度 {prose_str}{track_note}",
             "",
             "| 评估维度 | 得分 | 关键实测指标 | 扣分/状态依据 |",
             "| :--- | :---: | :--- | :--- |",
