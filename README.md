@@ -9,7 +9,7 @@
 ## 目录
 
 - [1. 为什么做 scislop-scan？](#1-为什么做-scislop-scan)
-- [2. 核心评估体系（六维百分制量表）](#2-核心评估体系六维百分制量表)
+- [2. 核心评估体系（前置安全门禁 + 五维百分制量表）](#2-核心评估体系前置安全门禁--五维百分制量表)
 - [3. 安装指南](#3-安装指南)
 - [4. 使用指南](#4-使用指南)
 - [5. 完整分析报告输出样例](#5-完整分析报告输出样例)
@@ -32,16 +32,22 @@
 
 ---
 
-## 2. 核心评估体系（六维百分制量表）
+## 2. 核心评估体系（前置安全门禁 + 五维百分制量表）
 
-| 评估维度 | 满分 | 核心实测指标 | 重点核查的问题 |
-| :--- | :---: | :--- | :--- |
-| **1. 实验与图件完备度** | **20** | `distinct_figures`, `bitmap_count`, `qualitative_mentions`, `±`, `seeds` | 实证论文是否有图有位图（支持纯理论/矢量图豁免）、声称多种子实验却全篇零方差 |
-| **2. 统计与数值自洽性** | **20** | `stat_consistency` ($t/F/\chi^2/r/d_z$, GRIM), `abstract_num_count` | 报告的检验统计量与自由度、$p$ 值、配对效应量或小样本整数均值是否数学矛盾 |
-| **3. 文献真实性与规范性** | **20** | OpenAlex / Crossref / arXiv 核验 (`VERIFIED`, `YEAR_MISMATCH`, `UNVERIFIED`, `RETRACTED`) | 是否存在大模型编造的“幽灵文献”、引用已撤稿论文、显著年份错配或引用过稀 |
-| **4. 结构连贯与非冗余性** | **15** | `macro_redundancy`, `endophoric_ref_per_1k`, `orphan_section_ratio`, `citation_isolation_ratio` | 跨一级章节是否反复“换壳空转复读”、图/表/公式与正文是否脱节、引文是否块状孤立堆砌 |
-| **5. 语言自然度与原创措辞** | **15** | `tortured_phrases` (75 条 PPS 词表), `prose_slop` (LLM 润色热词/分词尾巴/否定对偶/连字符堆叠), `stopword_ratio` | 是否命中洗稿替换短语，或呈现高浓度现代 LLM 学术润色腔（支持 `PROSE_SLOP_WARNING` 与“实证 vs 行文”双轨拆解） |
-| **6. 文档安全与工程规范性** | **10** | `prompt_injection`（白字/微字/页边外/零宽/Tag/非OCR不可见层/元数据）与多稿 `cross_paper` | 是否包含隐藏提示词注入、文字隐写；多篇同批提交时比对编译时间戳与字体子集重叠 |
+### 前置安全门禁（Security Gate · 不计分，检出即触发 `ALERT`）
+
+- **核查机制**：扫描白字（`white_text`）、微字号（`tiny_text`）、页边裁剪区外文字（`offpage_text`）、零宽字符隐写（`zero_width_chars`）、非 OCR 不可见渲染图层/OCG、PDF 元数据注入（`metadata_injection`）以及恶意提示词模式；多篇批量提交时同步交叉核对 `cross_paper`（Producer、字体子集前缀重叠与编译时间戳）。
+- **设计原则**：文档安全不参与 100 分加权，防止空壳水文凭“未藏注入”白拿基础分；一旦检出隐藏向量立即触发 `SECURITY_GATE_ALERT` 高危警报并人工辨别是否属于会议系统官方 Canary 水印。
+
+### 五大评分维度（满分 100 分，双轨拆解：实证 60 · 行文 40）
+
+| 评估维度 | 满分 | 所属轨道 | 核心实测指标 | 重点核查的问题 |
+| :--- | :---: | :---: | :--- | :--- |
+| **1. 语言自然度与原创措辞** | **25** | 行文与原创 | `tortured_phrases`, `prose_slop` (LLM 热词/分词尾巴/否定对偶/连字符堆叠), `stopword_ratio` | 是否命中洗稿替换短语，或呈现高浓度现代 LLM 学术润色腔（支持 `PROSE_SLOP_WARNING` 与双轨拆解） |
+| **2. 实验与图件完备度** | **20** | 实证与真实性 | `distinct_figures`, `bitmap_count`, `qualitative_mentions`, `±`, `seeds` | 实证论文是否有图有位图（支持纯理论/矢量图豁免）、声称多种子实验却全篇零方差 |
+| **3. 统计与数值自洽性** | **20** | 实证与真实性 | `stat_consistency` ($t/F/\chi^2/r/d_z$, GRIM), `abstract_num_count` | 报告的检验统计量与自由度、$p$ 值、配对效应量或小样本整数均值是否数学矛盾 |
+| **4. 文献真实性与规范性** | **20** | 实证与真实性 | OpenAlex / Crossref / arXiv 核验 (`VERIFIED`, `YEAR_MISMATCH`, `UNVERIFIED`, `RETRACTED`) | 是否存在大模型编造的“幽灵文献”、引用已撤稿论文、显著年份错配或引用过稀 |
+| **5. 结构连贯与非冗余性** | **15** | 行文与原创 | `macro_redundancy`, `endophoric_ref_per_1k`, `orphan_section_ratio`, `citation_isolation_ratio` | 跨一级章节是否反复“换壳空转复读”、图/表/公式与正文是否脱节、引文是否块状孤立堆砌 |
 
 ### 总分与风险等级映射
 
@@ -116,7 +122,7 @@ cd ~/.agents/skills/scislop-scan
 
 ### 场景 2：命令行一键全自动打分与报告生成（`scripts/scan.py`）
 
-`scan.py` 自动完成“PDF 探测 + 公开库文献核验 + 六维百分制打分 + 报告渲染”：
+`scan.py` 自动完成“前置安全门禁 + PDF 探测 + 公开库文献核验 + 五维百分制打分 + 报告渲染”：
 
 ```bash
 # 1. 单篇 PDF 体检并输出完整 Markdown 报告
@@ -169,22 +175,22 @@ python3 scripts/citation-audit.py --text-only refs.txt --all --summary
 
 ### Summary
 - 扫描文档数：1 篇（检测时间：2026-12-09T11:10:00，论文类型设定：`auto`）
-- 平均健康度评分：**63/100**（最高 63 / 最低 63）
-- 风险分布：`CLEAR` 0 篇 · `WATCH` 1 篇 · `ALERT` 0 篇
+- 平均健康度评分：**62/100**（最高 62 / 最低 62）
+- 风险分布：`CLEAR` 0 篇 · `WATCH` 1 篇 · `ALERT` 0 篇（前置安全门禁触发：`0` 篇）
 - 引用核验模式：每篇至多前 25 条（OpenAlex + Crossref + arXiv）
 
 ### 1. sample_submission.pdf
-**Score: 63/100 (Grade: C · WATCH)**
-> 双轨拆解：实证与真实性 **48/70 (69%)** · 行文与原创度 **19/30 (63%)**
+**Score: 62/100 (Grade: C · WATCH)**
+> **Security Gate: `PASS`** — 未见隐藏提示词注入或异常隐形图层 · pages=10, fonts=18
+> 双轨拆解：实证与真实性 **38/60 (63%)** · 行文与原创度 **24/40 (60%)**
 
 | 评估维度 | 得分 | 关键实测指标 | 扣分/状态依据 |
 | :--- | :---: | :--- | :--- |
+| 语言自然度与原创措辞 | 13/25 | `tortured=0, ai_w=1.8/1k, part=2.2/1k, neg=1.9/1k, hyph=19.4/1k, stop=0.331` | LLM润色热词偏高；逗号分词结果尾与否定对偶模板偏高 |
 | 实验与图件完备度 | 15/20 | `figs=4, bitmaps=2, qual=1, ±=0, seeds=3` | 提及多轮/随机种子(seeds=3)但全文 ±=0 |
 | 统计与数值自洽性 | 8/20 | `stat=1/2, incon=1, abs_nums=6` | 检测到 1/2 处检验统计量数学矛盾: t(28)=1.42 reported p=0.012 (recomputed=0.167) |
 | 文献真实性与规范性 | 15/20 | `refs=24, audited=24, VER=21, YM=1, UNV=1, RET=0, NON=1` | 1/24 条未能高置信匹配(#17)；1 条存在>=2年年份偏差(#9) |
 | 结构连贯与非冗余性 | 11/15 | `redund=0.36, endo=2.1/1k, orphan=0.30, cite_iso=0.58` | 跨节 4-gram 复读偏高(redund=0.36>=0.35) |
-| 语言自然度与原创措辞 | 8/15 | `tortured=0, ai_w=1.8/1k, part=2.2/1k, neg=1.9/1k, hyph=19.4/1k, stop=0.331` | LLM润色热词偏高；逗号分词结果尾与否定对偶模板偏高 |
-| 文档安全与工程规范性 | 10/10 | `injection=none, pages=10, fonts=18` | 未见隐藏注入指令、零宽隐写或异常不可见图层 |
 
 **Red Flags（红旗熔断项）**
 - `STAT_INCONSISTENCY: 检出 1 处统计学/GRIM 数学矛盾`
@@ -225,7 +231,7 @@ python3 scripts/citation-audit.py --text-only refs.txt --all --summary
 4. **`citation-audit.py` 报告某条经典文献 `YEAR_MISMATCH` 是不是一定错了？**
    不一定。常见原因包括：作者引用了 arXiv 预印本年份（如 2018）而数据库登记了正式期刊刊出年份（如 2020），或反之；报告中会并列展示“原文年份”与“数据库匹配年份”供一眼分辨。
 5. **能只靠 `stopword_ratio` 低判断学生用了 AI 吗？**
-   绝对不能。部分领域高密度写作、表格说明文字占比高也会拉低停用词比。因此本工具坚持 **六维组合指纹 + 四查正向反证**，单一语言特征不构成预警。
+   绝对不能。部分领域高密度写作、表格说明文字占比高也会拉低停用词比。因此本工具坚持 **前置门禁 + 五维组合指纹 + 四查正向反证**，单一语言特征不构成预警。
 
 ---
 
@@ -237,7 +243,7 @@ scislop-scan/
 ├── agents/
 │   └── scislop-auditor.md        # 独立只读隔离深挖子代理定义
 ├── scripts/
-│   ├── scan.py                   # 统一分析、6 维百分制打分与完整 Markdown/JSON 报告生成器
+│   ├── scan.py                   # 统一分析、Security Gate + 5 维百分制打分与完整 Markdown/JSON 报告生成器
 │   ├── slop-probe.py             # 全维工程/结构/统计/注入定量探针（支持 poppler 与 PyMuPDF）
 │   ├── citation-audit.py         # 纯 Python 公开源参考文献与撤稿核验（OpenAlex / Crossref / arXiv）
 │   └── tortured_phrases.json     # 75 条高置信机器同义词改写短语库

@@ -368,9 +368,9 @@ def score_paper(probe_res, cite_res=None, paper_type="auto", probe_level=None):
         "status": d4_status,
     })
 
-    # --- 5. 语言自然度与原创措辞 (15 分) ---
-    d5_max = 15
-    d5 = 15
+    # --- 5. 语言自然度与原创措辞 (25 分) ---
+    d5_max = 25
+    d5 = 25
     reasons5 = []
     tp_cnt = tp.get("count", 0) or 0
     stop = tm.get("stopword_ratio")
@@ -381,51 +381,51 @@ def score_paper(probe_res, cite_res=None, paper_type="auto", probe_level=None):
     prose_slop_warning = False
 
     if tp_cnt >= 3:
-        d5 -= 13
+        d5 -= 22
         hits_str = ", ".join(f"{h.get('phrase')}({h.get('count')})" for h in (tp.get("hits") or [])[:4])
         reasons5.append(f"命中 {tp_cnt} 类 PPS 机器改写短语: {hits_str}")
         red_flags.append(f"TORTURED_PHRASES: 命中 {tp_cnt} 种 paper-mill 机器改写短语 ({hits_str})")
         action_items.append(f"[措辞与改写] 正文出现异常同义词替换（{hits_str}）：询问作者是否使用了洗稿/机器同义替换工具。")
     elif tp_cnt >= 1:
-        d5 -= 9
+        d5 -= 15
         hits_str = ", ".join(f"{h.get('phrase')}({h.get('count')})" for h in (tp.get("hits") or [])[:3])
         reasons5.append(f"命中 {tp_cnt} 类 PPS 机器改写短语: {hits_str}")
         red_flags.append(f"TORTURED_PHRASES: 命中机器改写短语 ({hits_str})")
         action_items.append(f"[措辞与改写] 核查正文出现的机器改写短语：{hits_str}。")
 
     if "low_stopword_and_low_first_person" in flags:
-        d5 -= 4
+        d5 -= 6
         reasons5.append(f"停用词占比过低且第一人称缺失(stop={stop:.3f}, p1={p1}/1k，高度压缩写作风格)")
     elif isinstance(stop, (int, float)) and stop < 0.27 and words >= 1000:
-        d5 -= 2
+        d5 -= 3
         reasons5.append(f"英文功能词占比偏低(stop={stop:.3f}<0.27，呈高度压缩风格)")
     if isinstance(long_w, (int, float)) and long_w > 0.25:
-        d5 -= 2
+        d5 -= 3
         reasons5.append(f"长词占比偏高(long10={long_w:.3f})")
 
-    # 现代 LLM 学术润色腔（Prose Slop）检测与扣分（单项扣分汇总上限 9 分）
+    # 现代 LLM 学术润色腔（Prose Slop）检测与扣分（单项扣分汇总上限 15 分）
     ps_pen = 0
     ps_notes = []
     if "ai_buzzwords_high" in ps_sigs:
-        ps_pen += 3
+        ps_pen += 5
         ex_str = ", ".join(ps.get("ai_buzzwords_examples") or [])
         ps_notes.append(f"LLM润色热词偏高({ps.get('ai_buzzwords_per_1k')}/1k: {ex_str})")
     if "participle_tail_high" in ps_sigs:
-        ps_pen += 2
+        ps_pen += 4
         pt_ex = ", ".join(ps.get("participle_tail_examples") or [])
         ps_notes.append(f"逗号分词结果尾偏高({ps.get('participle_tail_per_1k')}/1k: {pt_ex})")
     if "neg_parallelism_high" in ps_sigs:
-        ps_pen += 2
+        ps_pen += 3
         ps_notes.append(f"否定对偶模板偏高({ps.get('neg_parallelism_per_1k')}/1k)")
     if "mid_colon_or_semi_high" in ps_sigs:
-        ps_pen += 1
+        ps_pen += 2
         ps_notes.append(f"句中冒号/分号拼接偏高(colon={ps.get('mid_colon_per_1k')}/1k, semi={ps.get('semicolon_per_1k')}/1k)")
     if "hyphen_stacking_high" in ps_sigs:
-        ps_pen += 2
+        ps_pen += 4
         ps_notes.append(f"连字符前置定语堆叠({ps.get('hyphen_compound_per_1k')}/1k)")
 
     if ps_pen > 0:
-        ps_pen = min(9, ps_pen)
+        ps_pen = min(15, ps_pen)
         d5 -= ps_pen
         reasons5.extend(ps_notes)
     if len(ps_sigs) >= 3:
@@ -439,7 +439,7 @@ def score_paper(probe_res, cite_res=None, paper_type="auto", probe_level=None):
 
     d5 = max(0, d5)
     d5_ev = "；".join(reasons5) if reasons5 else "未命中 PPS 洗稿词库与现代 LLM 润色腔阈值，措辞自然"
-    d5_status = "PASS" if d5 >= 12 else ("WATCH" if d5 >= 7 else "ALERT")
+    d5_status = "PASS" if d5 >= 19 else ("WATCH" if d5 >= 12 else "ALERT")
     dims.append({
         "key": "linguistic_originality",
         "name": "语言自然度与原创措辞",
@@ -454,10 +454,7 @@ def score_paper(probe_res, cite_res=None, paper_type="auto", probe_level=None):
         "status": d5_status,
     })
 
-    # --- 6. 文档安全与工程规范性 (10 分) ---
-    d6_max = 10
-    d6 = 10
-    reasons6 = []
+    # --- 前置安全门禁（Security Gate：不计入 100 分，检出即触发高危预警） ---
     has_pi = bool(pi.get("has_alert"))
     pi_vecs = [
         k for k in (
@@ -465,35 +462,47 @@ def score_paper(probe_res, cite_res=None, paper_type="auto", probe_level=None):
             "offpage_text", "zero_width_chars", "invisible_render_or_ocg", "metadata_injection"
         ) if pi.get(k)
     ]
+    pages = info.get("Pages", "-")
+    fonts_cnt = probe_res.get("font_count", "-")
     if has_pi:
-        d6 -= 8
-        reasons6.append(f"检出隐藏文字/指令向量({', '.join(pi_vecs)})，需区分是投稿平台统一防 AI 水印还是异常夹带")
-        red_flags.append(f"PROMPT_INJECTION: 检出 {', '.join(pi_vecs)}")
         snip = ""
         for k in pi_vecs:
             val = pi.get(k)
             if val:
                 snip = str(val[0])[:110]
                 break
+        red_flags.insert(0, f"SECURITY_GATE_ALERT: 检出隐藏文字/指令注入向量({', '.join(pi_vecs)})")
         action_items.insert(
             0,
-            f"[文档安全] 检出隐藏提示词或隐形文本({', '.join(pi_vecs)})，样例: {snip} —— 确认是会议平台防 AI 官方水印还是非正常隐藏文本。",
+            f"[安全门禁 ALERT] 检出隐藏提示词或隐形文本({', '.join(pi_vecs)})，样例: {snip} —— 确认是会议平台防 AI 官方水印还是非正常隐藏文本。",
         )
+        security_gate = {
+            "status": "ALERT",
+            "vectors": pi_vecs,
+            "snippet": snip,
+            "pages": pages,
+            "fonts": fonts_cnt,
+            "evidence": f"检出隐藏文字/指令向量({', '.join(pi_vecs)})，需区分是投稿平台统一防 AI 水印还是异常夹带",
+        }
+    else:
+        security_gate = {
+            "status": "PASS",
+            "vectors": [],
+            "snippet": "",
+            "pages": pages,
+            "fonts": fonts_cnt,
+            "evidence": "未见隐藏注入指令、零宽隐写或异常不可见图层",
+        }
 
-    d6 = max(0, d6)
-    pages = info.get("Pages", "-")
-    fonts_cnt = probe_res.get("font_count", "-")
-    d6_ev = "；".join(reasons6) if reasons6 else "未见隐藏注入指令、零宽隐写或异常不可见图层"
-    d6_status = "PASS" if d6 >= 9 else ("WATCH" if d6 >= 5 else "ALERT")
-    dims.append({
-        "key": "document_security",
-        "name": "文档安全与工程规范性",
-        "score": d6,
-        "max_score": d6_max,
-        "metrics": f"injection={'ALERT' if has_pi else 'none'}, pages={pages}, fonts={fonts_cnt}",
-        "evidence": d6_ev,
-        "status": d6_status,
-    })
+    # 按评分报告展示顺序重排 5 大维度（25+20+20+20+15 = 100）
+    dim_order = (
+        "linguistic_originality",
+        "empirical_assets",
+        "stat_consistency",
+        "citation_integrity",
+        "structural_coherence",
+    )
+    dims = [d for k in dim_order for d in dims if d["key"] == k]
 
     # --- 汇总总分（支持 --no-cite 80->100 折算） ---
     non_pi_flags = [f for f in flags if f != "hidden_text_or_prompt_injection"]
@@ -505,14 +514,13 @@ def score_paper(probe_res, cite_res=None, paper_type="auto", probe_level=None):
     total_score = round(raw_sum * 100 / raw_max) if raw_max > 0 else 0
     grade = grade_from_score(total_score)
 
-    # 结合硬红旗与现代 LLM 润色腔确定最终风险档位
-    if probe_res.get("errors"):
+    # 结合安全门禁、硬红旗与现代 LLM 润色腔确定最终风险档位
+    if probe_res.get("errors") or has_pi:
         risk_level = "ALERT"
     elif (
         total_score < 60
         or len(red_flags) >= 2
         or any(rf.startswith("MULTI_LAYER_SLOP_RESONANCE") for rf in red_flags)
-        or (has_pi and "injection_phrases" in pi_vecs)
     ):
         risk_level = "ALERT"
     elif (
@@ -525,8 +533,8 @@ def score_paper(probe_res, cite_res=None, paper_type="auto", probe_level=None):
     else:
         risk_level = "CLEAR"
 
-    # 双轨拆解：实证与真实性轨 (d1+d2+d3+d6) vs 行文与原创轨 (d4+d5)
-    emp_keys = {"empirical_assets", "stat_consistency", "citation_integrity", "document_security"}
+    # 双轨拆解：实证与真实性轨 (20+20+20=60，离线40) vs 行文与原创轨 (15+25=40)
+    emp_keys = {"empirical_assets", "stat_consistency", "citation_integrity"}
     prose_keys = {"structural_coherence", "linguistic_originality"}
     emp_score = sum(d["score"] for d in dims if d["key"] in emp_keys and d["score"] is not None)
     emp_max = sum(d["max_score"] for d in dims if d["key"] in emp_keys and d["score"] is not None)
@@ -569,6 +577,7 @@ def score_paper(probe_res, cite_res=None, paper_type="auto", probe_level=None):
         "total_score": total_score,
         "grade": grade,
         "risk_level": risk_level,
+        "security_gate": security_gate,
         "dual_track": dual_track,
         "dimensions": dims,
         "red_flags": red_flags,
@@ -587,6 +596,7 @@ def render_markdown(report_bundle):
     c_clear = sum(1 for p in papers if p["risk_level"] == "CLEAR")
     c_watch = sum(1 for p in papers if p["risk_level"] == "WATCH")
     c_alert = sum(1 for p in papers if p["risk_level"] == "ALERT")
+    c_sg_alert = sum(1 for p in papers if (p.get("security_gate") or {}).get("status") == "ALERT")
 
     lines = [
         "## SciSlop 论文质量与 AI Slop 体检报告",
@@ -594,7 +604,7 @@ def render_markdown(report_bundle):
         "### Summary",
         f"- 扫描文档数：{n} 篇（检测时间：{report_bundle['generated_at']}，论文类型设定：`{report_bundle['paper_type']}`）",
         f"- 平均健康度评分：**{avg_score}/100**（最高 {max(scores) if scores else 0} / 最低 {min(scores) if scores else 0}）",
-        f"- 风险分布：`CLEAR` {c_clear} 篇 · `WATCH` {c_watch} 篇 · `ALERT` {c_alert} 篇",
+        f"- 风险分布：`CLEAR` {c_clear} 篇 · `WATCH` {c_watch} 篇 · `ALERT` {c_alert} 篇（前置安全门禁触发：`{c_sg_alert}` 篇）",
         f"- 引用核验模式：{report_bundle['cite_mode_desc']}",
         "",
     ]
@@ -615,6 +625,19 @@ def render_markdown(report_bundle):
         scale_note = "" if p["cite_audited"] else f"（离线模式按 {p['raw_score']}/{p['raw_max']} 线性折算）"
         title_str = f"{p['paper_title']} (`{p['filename']}`)" if p.get("paper_title") else p["filename"]
         dt = p.get("dual_track") or {}
+        sg = p.get("security_gate") or {}
+        sg_status = sg.get("status", "PASS")
+        if sg_status == "ALERT":
+            sg_vecs = ", ".join(sg.get("vectors") or [])
+            sg_line = (
+                f"> **Security Gate: `ALERT`** — 检出隐藏文字/指令向量 (`{sg_vecs}`) · "
+                f"pages={sg.get('pages', '-')}, fonts={sg.get('fonts', '-')}（**不计入 100 分，发现即触发高危预警**）"
+            )
+        else:
+            sg_line = (
+                f"> **Security Gate: `PASS`** — 未见隐藏提示词注入或异常隐形图层 · "
+                f"pages={sg.get('pages', '-')}, fonts={sg.get('fonts', '-')}"
+            )
         track_note = ""
         if dt.get("prose_slop_warning") and dt.get("empirical_pct", 0) >= 75:
             track_note = "（**`PROSE_SLOP_WARNING`**：实证基础稳健，但正文存在明显 LLM 润色腔，建议去 AI 味精修）"
@@ -623,9 +646,10 @@ def render_markdown(report_bundle):
         lines.extend([
             f"### {i}. {title_str}",
             f"**Score: {p['total_score']}/100 (Grade: {p['grade']} · {p['risk_level']})**{scale_note}",
+            sg_line,
             (
-                f"> 双轨拆解：实证与真实性 **{dt.get('empirical_score', 0)}/{dt.get('empirical_max', 70)} ({dt.get('empirical_pct', 0)}%)** "
-                f"· 行文与原创度 **{dt.get('prose_score', 0)}/{dt.get('prose_max', 30)} ({dt.get('prose_pct', 0)}%)**{track_note}"
+                f"> 双轨拆解：实证与真实性 **{dt.get('empirical_score', 0)}/{dt.get('empirical_max', 60)} ({dt.get('empirical_pct', 0)}%)** "
+                f"· 行文与原创度 **{dt.get('prose_score', 0)}/{dt.get('prose_max', 40)} ({dt.get('prose_pct', 0)}%)**{track_note}"
             ),
             "",
             "| 评估维度 | 得分 | 关键实测指标 | 扣分/状态依据 |",

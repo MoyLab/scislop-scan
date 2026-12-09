@@ -12,7 +12,7 @@
 ### Summary
 - 扫描文档数：{N} 篇（论文类型设定：{auto / empirical / theory / survey}）
 - 平均健康度评分：{avg_score}/100（最高 {max_score} / 最低 {min_score}）
-- 风险分布：CLEAR {c_clear} 篇 · WATCH {c_watch} 篇 · ALERT {c_alert} 篇
+- 风险分布：CLEAR {c_clear} 篇 · WATCH {c_watch} 篇 · ALERT {c_alert} 篇（前置安全门禁触发：{c_sg_alert} 篇）
 - 引用核验范围：{例如：每篇至多前 25 条 / 全量参考文献 / 离线跳过（已按 80 分线性折算）}
 ```
 
@@ -25,15 +25,16 @@
 ```markdown
 ### 1. {filename.pdf}
 **Score: {XX}/100 (Grade: {A/B/C/D/F} · {CLEAR/WATCH/ALERT})**
+> **Security Gate: `PASS` / `ALERT`** — {隐藏文本/注入向量与页数/字体状态；命中即不计入得分并强制高危报警}
+> 双轨拆解：实证与真实性 **{XX}/60 ({XX}%)** · 行文与原创度 **{XX}/40 ({XX}%)**
 
 | 评估维度 | 得分 | 关键实测指标 | 扣分/状态依据 |
 | :--- | :---: | :--- | :--- |
+| 语言自然度与原创措辞 | X/25 | tortured=..., ai_w=.../1k, part=.../1k, neg=.../1k, hyph=.../1k, stop=... | ... |
 | 实验与图件完备度 | X/20 | figs=..., bitmaps=..., ±=..., seeds=... | ... |
 | 统计与数值自洽性 | X/20 | stat=consistent/checked, abs_nums=... | ... |
 | 文献真实性与规范性 | X/20 | refs~..., VERIFIED=..., UNVERIFIED=..., RETRACTED=... | ... |
 | 结构连贯与非冗余性 | X/15 | redund=..., endo=.../1k, orphan=..., cite_iso=... | ... |
-| 语言自然度与原创措辞 | X/15 | tortured=..., stop=..., long10=..., p1=.../1k | ... |
-| 文档安全与工程规范性 | X/10 | injection=..., pages=..., fonts=... | ... |
 
 **Red Flags（红旗熔断项）**
 - [如有，逐条列明矢量类型、页码、引用号或矛盾算式；若无写“None”]
@@ -53,5 +54,5 @@
 ## 三、深度排查扩展区（仅 Phase 5 用户确认或子代理复核后追加）
 
 - 如进行了页面图件渲染确认（`pdftoppm`），附加渲染确认结论（例如“P.6 Figure 3 确认确为 TikZ 矢量曲线而非无数据空图，豁免零位图扣分”）；
-- 如命中了会议官方防 AI 平台水印，在“文档安全与工程规范性”旁注明人工核验结果；
+- 如命中了会议官方防 AI 平台水印，在 **Security Gate** 行旁注明人工核验结果；
 - 如需要追踪付费参考文献原文核对可疑数值，列出待核查 DOI（若环境已装 `get-paper` 可直接拉取核对）。
