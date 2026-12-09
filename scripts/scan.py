@@ -268,7 +268,8 @@ def score_paper(probe_res, cite_res=None, paper_type="auto", probe_level=None):
         unv = cc.get("UNVERIFIED", 0)
         ret = cc.get("RETRACTED", 0)
         non_p = cc.get("NON_PAPER_REF", 0)
-        eff_audited = max(1, audited - non_p)
+        lf = cc.get("LOOKUP_FAILED", 0)
+        eff_audited = max(1, audited - non_p - lf)
 
         d3 = 20
         reasons3 = []
@@ -286,6 +287,14 @@ def score_paper(probe_res, cite_res=None, paper_type="auto", probe_level=None):
             action_items.append(
                 f"[文献核验] 核对未验证条目 {', '.join(unv_ids)}：确认是刚发表论文/专著拼写问题，还是虚构文献。"
             )
+        if lf >= 1:
+            # 限流/超时/5xx 只说明没查成，不算「查无此文」，因此不扣分只提示重跑
+            reasons3.append(f"{lf} 条因网络/限流未完成核验(未计入未验证)")
+            if lf * 2 >= max(1, audited):
+                action_items.append(
+                    f"[文献核验] {lf}/{audited} 条核验因限流或网络失败：降低 --workers 或提高超时后重跑，"
+                    f"必要时先用 --no-cite 出离线报告。"
+                )
         if ym >= 1:
             d3 -= min(4, ym * 2)
             ym_ids = [f"#{r['idx']}" for r in cite_res.get("results", []) if r.get("status") == "YEAR_MISMATCH"][:4]
@@ -305,9 +314,11 @@ def score_paper(probe_res, cite_res=None, paper_type="auto", probe_level=None):
             reasons3.append(f"引用数偏少(refs={parsed_cnt})")
 
         d3 = max(0, d3)
-        d3_metrics = f"refs={parsed_cnt}, audited={audited}, VER={ver}, YM={ym}, UNV={unv}, RET={ret}, NON={non_p}"
+        d3_metrics = f"refs={parsed_cnt}, audited={audited}, VER={ver}, YM={ym}, UNV={unv}, RET={ret}, NON={non_p}, LF={lf}"
         d3_ev = "；".join(reasons3) if reasons3 else f"抽检 {audited} 条全部核验通过且引文量充足"
         d3_status = "PASS" if d3 >= 16 else ("WATCH" if d3 >= 10 else "ALERT")
+        if lf >= 1 and lf * 2 >= max(1, audited) and d3_status == "PASS":
+            d3_status = "WATCH"
     else:
         d3 = None
         d3_metrics = f"refs~{refs_est}, 未联网审计(--no-cite)"

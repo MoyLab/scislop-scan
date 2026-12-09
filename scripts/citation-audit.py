@@ -248,6 +248,27 @@ def _http_get_json(url, timeout=10):
     return None, "err:retry_exhausted"
 
 
+TRANSIENT_LOOKUP_HTTP = {403, 408, 429}
+
+
+def _is_transient_lookup_error(err):
+    """区分「这次没查成」和「确实查无此文」。
+
+    http_404 / http_410 / not_found / arxiv_not_found 说明公开库里没有这篇文献；
+    其余传输层错误（429、5xx、超时、JSON/XML 解析失败、arXiv 返回 Error）只说明
+    核验没完成，不该按 UNVERIFIED 记。
+    """
+    if not err:
+        return False
+    if err.startswith("err:") or err.startswith("arxiv_err:") or err == "arxiv_empty":
+        return True
+    m = re.fullmatch(r"http_(\d{3})", err)
+    if m:
+        code = int(m.group(1))
+        return code in TRANSIENT_LOOKUP_HTTP or code >= 500
+    return False
+
+
 def _norm_title(t):
     t = re.sub(r"[^a-z0-9\s]", " ", (t or "").lower())
     return re.sub(r"\s+", " ", t).strip()
@@ -473,23 +494,27 @@ def verify_one(entry):
 
     meta = None
     via = ""
-    err = ""
+    errs = []
     if entry["doi"]:
         meta, err = lookup_doi(entry["doi"])
         via = "doi"
+        errs.append(err)
     if not meta and entry["arxiv_id"]:
         meta, err = lookup_arxiv(entry["arxiv_id"])
         via = "arxiv"
+        errs.append(err)
     if not meta and entry["title_guess"]:
         meta, err = search_by_title(entry["title_guess"])
         via = "title"
+        errs.append(err)
 
     if not meta:
+        transient = any(_is_transient_lookup_error(e) for e in errs)
         return {
             **entry,
-            "status": "UNVERIFIED",
+            "status": "LOOKUP_FAILED" if transient else "UNVERIFIED",
             "via": via or "none",
-            "note": err or "not_found",
+            "note": "; ".join(dict.fromkeys(e for e in errs if e)) or "not_found",
             "matched": None,
             "fetch_hint": "",
         }
@@ -721,7 +746,8 @@ def print_summary(rep):
         f"audited={rep['audited_count']} time={rep['elapsed_sec']}s | "
         f"VERIFIED={c.get('VERIFIED',0)} LOW_CONF={c.get('LOW_CONFIDENCE',0)} "
         f"YEAR_MISMATCH={c.get('YEAR_MISMATCH',0)} UNVERIFIED={c.get('UNVERIFIED',0)} "
-        f"RETRACTED={c.get('RETRACTED',0)} NON_PAPER={c.get('NON_PAPER_REF',0)}"
+        f"RETRACTED={c.get('RETRACTED',0)} NON_PAPER={c.get('NON_PAPER_REF',0)} "
+        f"LOOKUP_FAILED={c.get('LOOKUP_FAILED',0)}"
     )
     for r in rep["results"]:
         st = r["status"]
