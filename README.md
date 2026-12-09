@@ -273,7 +273,7 @@ scislop-scan/
 │   └── indicator-guide.md        # 七层指标原理解读、行业豁免与四查防误杀指南
 ├── install.sh                    # 一键全局软链安装脚本（支持 --with-agent）
 ├── README.md
-└── LICENSE                       # MIT License
+└── LICENSE                       # MulanPSL-2.0 License
 ```
 
 ### 参考与致谢
@@ -288,4 +288,4 @@ scislop-scan/
 
 ## License
 
-[MIT](./LICENSE)
+[MulanPSL-2.0](./LICENSE)（木兰宽松许可证，第 2 版）
