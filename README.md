@@ -14,7 +14,7 @@
 - [4. 使用指南](#4-使用指南)
 - [5. 完整分析报告输出样例](#5-完整分析报告输出样例)
 - [6. 实测效果对比（5 类典型稿件基准测试）](#6-实测效果对比5-类典型稿件基准测试)
-- [7. 可选扩展：付费库全文深度核查](#7-可选扩展付费库全文深度核查)
+- [7. 可选扩展：配套安装 get-paper skill 解锁更多能力](#7-可选扩展配套安装-get-paper-skill-解锁更多能力)
 - [8. 防误杀原则与常见问题（FAQ）](#8-防误杀原则与常见问题faq)
 - [9. 仓库结构与致谢](#9-仓库结构与致谢)
 
@@ -103,6 +103,8 @@ cd ~/.agents/skills/scislop-scan
 ### 安装方式 C：纯命令行免 Agent 使用
 
 如果不使用任何 AI 编程/科研助手，直接克隆仓库后即可在终端运行 `scripts/scan.py`，把生成的 Markdown 报告直接转发给学生即可。
+
+> **可选配套推荐**：如需在发现可疑引用或 baseline 对比数据时，让 AI 助手直接自动下载 IEEE / ACM / Springer 等付费库原文做深度核对，可配套安装 [`get-paper` skill](https://github.com/morningD/ECNU-literature-quick-access) 解锁全文核查能力（详见 [第 7 节](#7-可选扩展配套安装-get-paper-skill-解锁更多能力)）。
 
 ---
 
@@ -230,13 +232,23 @@ python3 scripts/citation-audit.py --text-only refs.txt --all --summary
 
 ---
 
-## 7. 可选扩展：付费库全文深度核查
+## 7. 可选扩展：配套安装 get-paper skill 解锁更多能力
 
-当遇到疑似“引用了真实文献但篡改或误用了对方实验结果（例如把 baseline 在其他数据集的数字搬过来）”且目标文献位于 IEEE Xplore / ACM DL / ScienceDirect 等付费库时：
+- **默认独立可用**：`scislop-scan` 在无任何外部插件的情况下即可完成全部五维定量扫描，并输出可核查的 DOI 与公开元数据链接。
+- **装上 `get-paper` 后解锁的进阶能力**：当环境中同时安装了 [`get-paper` skill](https://github.com/morningD/ECNU-literature-quick-access) 时，`scislop-scan` 会在 Phase 5 深度排查阶段自动探测并协同调用，解锁以下能力：
+  1. **自动拉取付费数据库参考文献原文**：遇到仅靠摘要/元数据无法定夺的疑点引文时，按 DOI / 标题直接下载 IEEE Xplore、ACM DL、Springer、ScienceDirect 等付费库 PDF 全文核对；
+  2. **核查“引用全真但数值/主张失实”**：自动下载关键 baseline 原文对照实验表格与数据集设置，快速识别“引用文献真实存在，但把对方在其他数据集上的指标挪用过来”或语义空转问题；
+  3. **公开渠道优先 + 校园代理无缝衔接**：先走 arXiv / ACL Anthology / AAAI / 开源仓库 OA 直下，遇付费墙自动通过校园 WebVPN 代理拉取并校验 PDF 完整性（原生支持华东师大 ECNU，并附带其他高校适配说明）。
 
-- **默认独立可用**：`scislop-scan` 会输出可核查的 DOI 与公开元数据链接，绝不强依赖任何第三方插件；
-- **协同深度核查**：如果当前使用的 AI 工具中已安装 **`get-paper`** skill，`scislop-scan` 在 Phase 5 深入核验阶段会按需自动调用它拉取文献原文进行交叉比对。需要自动下载校园网/WebVPN 订阅数据库全文的用户，可配套安装开源工具：
-  👉 [morningD/ECNU-literature-quick-access](https://github.com/morningD/ECNU-literature-quick-access)
+### 安装配套 `get-paper` skill
+
+```bash
+git clone https://github.com/morningD/ECNU-literature-quick-access.git
+cd ECNU-literature-quick-access
+bash get-paper/setup.sh
+```
+
+> Windows 用户可运行 `powershell -ExecutionPolicy Bypass -File get-paper\setup.ps1`。完整配置说明与支持数据库列表见 👉 [morningD/ECNU-literature-quick-access](https://github.com/morningD/ECNU-literature-quick-access)。
 
 ---
 
