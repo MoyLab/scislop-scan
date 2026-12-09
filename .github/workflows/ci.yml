@@ -1,0 +1,38 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+
+      # poppler 提供 pdfinfo/pdffonts/pdfimages/pdftotext；缺失时脚本会静默降级
+      - name: Install poppler-utils
+        run: sudo apt-get update && sudo apt-get install -y poppler-utils
+
+      - name: Compile scripts
+        run: python -m py_compile scripts/*.py
+
+      - name: CLI smoke (--help)
+        run: |
+          python scripts/slop-probe.py --help
+          python scripts/scan.py --help
+          python scripts/citation-audit.py --help
+
+      - name: Unit tests
+        run: |
+          if [ -d tests ]; then
+            python -m unittest discover -s tests -v
+          else
+            echo "no tests/ directory yet"
+          fi

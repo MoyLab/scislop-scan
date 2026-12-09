@@ -808,6 +808,8 @@ def _probe_pdf_with_fitz(path):
         "image_types": ["image"] if img_xrefs else [],
         "text_metrics": text_metrics(text_out, is_pdf_text=True) if text_out else {},
         "prompt_injection": scan_prompt_injection(path, text_out, text_only=False),
+        # poppler 缺失时走此分支；fonts/bitmaps 由 PyMuPDF 提供，仅文本可能为空
+        "probe_partial": [] if text_out else ["text"],
     }
 
 
@@ -828,6 +830,7 @@ def probe_pdf(path):
     }
 
     fonts_out, rc = run(["pdffonts", path])
+    fonts_ok = rc == 0
     subset_tags = []
     if rc == 0:
         for line in fonts_out.splitlines()[2:]:
@@ -838,6 +841,7 @@ def probe_pdf(path):
     result["font_count"] = len(result["fonts"])
 
     img_out, rc = run(["pdfimages", "-list", path])
+    images_ok = rc == 0
     n_images = 0
     img_types = set()
     if rc == 0:
@@ -858,6 +862,10 @@ def probe_pdf(path):
         text_out = ""
     result["text_metrics"] = text_metrics(text_out, is_pdf_text=True) if text_out else {}
     result["prompt_injection"] = scan_prompt_injection(path, text_out, text_only=False)
+    # 外部工具缺失时信号会静默退化（字体子集重叠、位图计数），显式暴露出来
+    result["probe_partial"] = [
+        name for name, ok in (("fonts", fonts_ok), ("bitmaps", images_ok), ("text", bool(text_out))) if not ok
+    ]
     return result
 
 
@@ -1032,7 +1040,7 @@ def classify_level(p):
 def print_summary(out):
     """输出简洁可读的预筛简报（每篇 1-3 行 + 注入/词表/统计/跨稿告警）。"""
     for p in out.get("papers", []):
-        name = p["path"].split("/")[-1]
+        name = os.path.basename(p["path"])
         tm = p.get("text_metrics", {})
         ss = tm.get("scislop_struct", {})
         st = tm.get("stat_consistency", {})
