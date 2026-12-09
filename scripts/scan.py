@@ -574,7 +574,9 @@ def score_paper(probe_res, cite_res=None, paper_type="auto"):
         "negative_results": "待人工翻阅实验与消融章节核实（排查是否如实报告非显著或劣势设定）",
         "honest_limitations": "待人工核实 Limitations/Assumptions 章节声明边界",
         "citation_and_baselines": (
-            f"已联网核验 {cite_res.get('audited_count', 0)} 条（VERIFIED={cite_res.get('counts', {}).get('VERIFIED', 0)}, UNVERIFIED={cite_res.get('counts', {}).get('UNVERIFIED', 0)}, RETRACTED={cite_res.get('counts', {}).get('RETRACTED', 0)}）"
+            f"已联网核验 {cite_res.get('audited_count', 0)} 条（VERIFIED={cite_res.get('counts', {}).get('VERIFIED', 0)}, UNVERIFIED={cite_res.get('counts', {}).get('UNVERIFIED', 0)}, RETRACTED={cite_res.get('counts', {}).get('RETRACTED', 0)}"
+            + (f", LOOKUP_FAILED={cite_res.get('counts', {}).get('LOOKUP_FAILED', 0)}" if cite_res.get("counts", {}).get("LOOKUP_FAILED", 0) else "")
+            + "）"
             if cite_enabled
             else "离线跳过联网核验（建议使用完整模式或单独运行 citation-audit.py）"
         ),
@@ -653,7 +655,7 @@ def render_markdown(report_bundle):
                 f"pages={sg.get('pages', '-')}, fonts={sg.get('fonts', '-')}"
             )
         if sg.get("partial_signals"):
-            sg_line += f"（**探测降级**：未取到 {', '.join(sg['partial_signals'])} 信号，跨稿同源核对可能失效）"
+            sg_line += f"（**探测降级**：未取到 {', '.join(sg['partial_signals'])} 信号，相关维度评估与跨稿核对可能失真）"
         track_note = ""
         if dt.get("prose_slop_warning") and dt.get("empirical_pct", 0) >= 75:
             track_note = "（**`PROSE_SLOP_WARNING`**：实证基础稳健，但正文存在明显 LLM 润色腔，建议去 AI 味精修）"

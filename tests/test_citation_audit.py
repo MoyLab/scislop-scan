@@ -3,8 +3,11 @@
     python3 -m unittest discover -s tests -v
 """
 import importlib.util
+import os
 import pathlib
+import tempfile
 import unittest
+from unittest import mock
 
 SCRIPTS = pathlib.Path(__file__).resolve().parent.parent / "scripts"
 
@@ -79,13 +82,77 @@ class TransientLookupTest(unittest.TestCase):
             self.assertFalse(ca._is_transient_lookup_error(err), err)
 
     def test_verify_one_marks_ratelimit_as_lookup_failed(self):
-        for fn in ("lookup_doi", "lookup_arxiv", "search_by_title"):
-            setattr(ca, fn, lambda *a, **k: (None, "http_429"))
-        self.assertEqual(ca.verify_one(ENTRY)["status"], "LOOKUP_FAILED")
+        with (
+            mock.patch.object(ca, "lookup_doi", return_value=(None, "http_429")),
+            mock.patch.object(ca, "lookup_arxiv", return_value=(None, "http_429")),
+            mock.patch.object(ca, "search_by_title", return_value=(None, "http_429")),
+        ):
+            self.assertEqual(ca.verify_one(ENTRY)["status"], "LOOKUP_FAILED")
 
-        for fn in ("lookup_doi", "lookup_arxiv", "search_by_title"):
-            setattr(ca, fn, lambda *a, **k: (None, "not_found"))
-        self.assertEqual(ca.verify_one(ENTRY)["status"], "UNVERIFIED")
+        with (
+            mock.patch.object(ca, "lookup_doi", return_value=(None, "not_found")),
+            mock.patch.object(ca, "lookup_arxiv", return_value=(None, "not_found")),
+            mock.patch.object(ca, "search_by_title", return_value=(None, "not_found")),
+        ):
+            self.assertEqual(ca.verify_one(ENTRY)["status"], "UNVERIFIED")
+
+    def test_lookup_doi_preserves_transient_error_over_404(self):
+        def fake_get(url, timeout=10):
+            if "api.openalex.org" in url:
+                return None, "http_404"
+            return None, "http_429"
+
+        with (
+            mock.patch.object(ca, "_http_get_json", side_effect=fake_get),
+            mock.patch.object(ca, "lookup_arxiv", return_value=(None, "not_found")),
+            mock.patch.object(ca, "search_by_title", return_value=(None, "http_404")),
+        ):
+            res = ca.verify_one(ENTRY)
+            self.assertEqual(res["status"], "LOOKUP_FAILED")
+            self.assertIn("http_429", res["note"])
+
+    def test_openalex_key_env_and_round_robin(self):
+        ca._reset_openalex_key_cache()
+        try:
+            with (
+                mock.patch.object(ca, "_DEFAULT_OA_KEY_PATHS", ()),
+                mock.patch.dict(os.environ, {"OPENALEX_API_KEY": "keyA, keyB", "OPENALEX_KEYS_FILE": ""}),
+            ):
+                u1 = ca._with_openalex_params("https://api.openalex.org/works/W1?select=title")
+                u2 = ca._with_openalex_params("https://api.openalex.org/works/W2")
+                u3 = ca._with_openalex_params("https://api.openalex.org/works/W3")
+                self.assertIn("&api_key=keyA", u1)
+                self.assertIn("?api_key=keyB", u2)
+                self.assertIn("?api_key=keyA", u3)
+        finally:
+            ca._reset_openalex_key_cache()
+
+    def test_openalex_key_file_loading_and_comments(self):
+        ca._reset_openalex_key_cache()
+        try:
+            with tempfile.TemporaryDirectory() as td:
+                kp = os.path.join(td, "keys.txt")
+                with open(kp, "w", encoding="utf-8") as f:
+                    f.write("# header comment\n\n  k1 # inline note\nk2\nk1\n")
+                with (
+                    mock.patch.object(ca, "_DEFAULT_OA_KEY_PATHS", (kp,)),
+                    mock.patch.dict(os.environ, {"OPENALEX_API_KEY": "", "OPENALEX_KEYS_FILE": ""}),
+                ):
+                    self.assertEqual(ca._load_openalex_keys(force_reload=True), ["k1", "k2"])
+
+            missing = os.path.join(td, "no_such_file.txt")
+            with (
+                mock.patch.object(ca, "_DEFAULT_OA_KEY_PATHS", (missing,)),
+                mock.patch.dict(os.environ, {"OPENALEX_API_KEY": "", "OPENALEX_KEYS_FILE": ""}),
+            ):
+                self.assertEqual(ca._load_openalex_keys(force_reload=True), [])
+        finally:
+            ca._reset_openalex_key_cache()
+
+    def test_sanitize_err_masks_api_key(self):
+        cleaned = ca._sanitize_err("HTTP Error for https://api.openalex.org/works?api_key=secret123&select=title")
+        self.assertNotIn("secret123", cleaned)
+        self.assertIn("api_key=***", cleaned)
 
 
 class CitationScoringTest(unittest.TestCase):

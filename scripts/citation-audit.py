@@ -13,6 +13,7 @@ import os
 import re
 import subprocess
 import sys
+import threading
 import time
 import urllib.error
 import urllib.parse
@@ -21,6 +22,15 @@ import xml.etree.ElementTree as ET
 from collections import Counter
 
 USER_AGENT = "SciSlopScan/1.0 (https://github.com/morningD/scislop-scan; mailto:scislop-scan@users.noreply.github.com)"
+
+_OA_KEY_LOCK = threading.Lock()
+_OA_KEY_CACHE_SIG = None
+_OA_KEY_CACHE = []
+_OA_KEY_IDX = 0
+_DEFAULT_OA_KEY_PATHS = (
+    "~/.config/scislop-scan/openalex_keys.txt",
+    "~/.config/get-paper/openalex_keys.txt",
+)
 
 REF_HEADER_RE = re.compile(r"(?:^|\n|\x0c)\s*(?:\d{1,4}\s+)?(?:References|REFERENCES|R\s*EFERENCES)\s*\n")
 REF_END_RE = re.compile(
@@ -229,6 +239,96 @@ def guess_title(raw):
     return c.rstrip(".,;")[:200]
 
 
+def _sanitize_err(msg):
+    """屏蔽错误串中可能出现的 API Key，防止写入日志或报告."""
+    return re.sub(r"(api_key=)[^&\s\"']+", r"\1***", str(msg or ""))
+
+
+def _reset_openalex_key_cache():
+    global _OA_KEY_CACHE_SIG, _OA_KEY_CACHE, _OA_KEY_IDX
+    with _OA_KEY_LOCK:
+        _OA_KEY_CACHE_SIG = None
+        _OA_KEY_CACHE = []
+        _OA_KEY_IDX = 0
+
+
+def _load_openalex_keys(force_reload=False):
+    """按优先级加载可选 OpenAlex API Key 池（无配置时返回空列表走匿名请求）."""
+    global _OA_KEY_CACHE_SIG, _OA_KEY_CACHE, _OA_KEY_IDX
+    env_key = os.environ.get("OPENALEX_API_KEY", "").strip()
+    env_file = os.environ.get("OPENALEX_KEYS_FILE", "").strip()
+    sig = (env_key, env_file)
+    with _OA_KEY_LOCK:
+        if not force_reload and _OA_KEY_CACHE_SIG == sig:
+            return list(_OA_KEY_CACHE)
+        keys = []
+        seen = set()
+
+        def _add(k):
+            k = (k or "").strip()
+            if k and k not in seen:
+                seen.add(k)
+                keys.append(k)
+
+        if env_key:
+            for item in re.split(r"[\s,]+", env_key):
+                _add(item)
+
+        paths = []
+        if env_file:
+            paths.append(env_file)
+        paths.extend(_DEFAULT_OA_KEY_PATHS)
+        for p in paths:
+            fp = os.path.expanduser(p)
+            if not os.path.isfile(fp):
+                continue
+            try:
+                with open(fp, encoding="utf-8", errors="ignore") as f:
+                    for line in f:
+                        line = line.split("#", 1)[0].strip()
+                        _add(line)
+            except OSError:
+                continue
+
+        _OA_KEY_CACHE_SIG = sig
+        _OA_KEY_CACHE = keys
+        _OA_KEY_IDX = 0
+        return list(keys)
+
+
+def _next_openalex_key():
+    global _OA_KEY_IDX
+    keys = _load_openalex_keys()
+    if not keys:
+        return ""
+    with _OA_KEY_LOCK:
+        # 使用最新缓存列表（长度可能刚更新）
+        pool = _OA_KEY_CACHE or keys
+        key = pool[_OA_KEY_IDX % len(pool)]
+        _OA_KEY_IDX = (_OA_KEY_IDX + 1) % len(pool)
+        return key
+
+
+def _with_openalex_params(url):
+    key = _next_openalex_key()
+    sep = "&" if "?" in url else "?"
+    if key and "api_key=" not in url:
+        url = f"{url}{sep}api_key={urllib.parse.quote(key, safe='')}"
+        sep = "&"
+    mailto = (os.environ.get("OPENALEX_MAILTO") or os.environ.get("CROSSREF_MAILTO") or "").strip()
+    if mailto and "mailto=" not in url:
+        url = f"{url}{sep}mailto={urllib.parse.quote(mailto, safe='@._+-')}"
+    return url
+
+
+def _with_crossref_mailto(url):
+    mailto = (os.environ.get("CROSSREF_MAILTO") or "").strip()
+    if mailto and "mailto=" not in url:
+        sep = "&" if "?" in url else "?"
+        url = f"{url}{sep}mailto={urllib.parse.quote(mailto, safe='@._+-')}"
+    return url
+
+
 def _http_get_json(url, timeout=10):
     for attempt in range(2):
         req = urllib.request.Request(url, headers={"User-Agent": USER_AGENT, "Accept": "application/json"})
@@ -244,7 +344,7 @@ def _http_get_json(url, timeout=10):
             if attempt == 0:
                 time.sleep(0.6)
                 continue
-            return None, f"err:{str(e)[:50]}"
+            return None, f"err:{_sanitize_err(e)[:50]}"
     return None, "err:retry_exhausted"
 
 
@@ -267,6 +367,15 @@ def _is_transient_lookup_error(err):
         code = int(m.group(1))
         return code in TRANSIENT_LOOKUP_HTTP or code >= 500
     return False
+
+
+def _pick_lookup_error(*errs):
+    """多源均未命中时，优先保留瞬态传输错误（避免 404 掩盖 429/5xx）."""
+    non_empty = [e for e in errs if e and e != "ok"]
+    for e in non_empty:
+        if _is_transient_lookup_error(e):
+            return e
+    return non_empty[0] if non_empty else "not_found"
 
 
 def _norm_title(t):
@@ -307,7 +416,9 @@ def _norm_doi(doi):
 def lookup_doi(doi):
     doi = _norm_doi(doi)
     # 1. OpenAlex (同时返回撤稿状态、OA 链接与标准标题)
-    oa_url = "https://api.openalex.org/works/https://doi.org/" + urllib.parse.quote(doi, safe="/:") + "?select=title,doi,publication_year,is_retracted,open_access,primary_location,ids"
+    oa_url = _with_openalex_params(
+        "https://api.openalex.org/works/https://doi.org/" + urllib.parse.quote(doi, safe="/:") + "?select=title,doi,publication_year,is_retracted,open_access,primary_location,ids"
+    )
     oa_data, oa_err = _http_get_json(oa_url, timeout=9)
     if oa_data and oa_data.get("title"):
         loc = oa_data.get("primary_location") or {}
@@ -333,7 +444,7 @@ def lookup_doi(doi):
         }, "ok"
 
     # 2. Crossref 回退
-    cr_url = "https://api.crossref.org/works/" + urllib.parse.quote(doi, safe="")
+    cr_url = _with_crossref_mailto("https://api.crossref.org/works/" + urllib.parse.quote(doi, safe=""))
     cr_data, cr_err = _http_get_json(cr_url, timeout=10)
     msg = (cr_data or {}).get("message") if isinstance(cr_data, dict) else None
     if msg:
@@ -351,7 +462,7 @@ def lookup_doi(doi):
             "confidence": "high",
             "source": "crossref",
         }, "ok"
-    return None, (oa_err if oa_err != "ok" else cr_err)
+    return None, _pick_lookup_error(oa_err, cr_err)
 
 
 def lookup_arxiv(arxiv_id):
@@ -395,16 +506,14 @@ def lookup_arxiv(arxiv_id):
 def search_by_title(title_guess):
     best = None
     best_sim = 0.0
-    last_err = "not_found"
 
     # 1. OpenAlex 标题检索
-    oa_url = (
+    oa_url = _with_openalex_params(
         "https://api.openalex.org/works?search="
         + urllib.parse.quote(title_guess[:180])
         + "&per-page=3&select=title,doi,publication_year,is_retracted,open_access,primary_location,ids"
     )
     oa_data, oa_err = _http_get_json(oa_url, timeout=10)
-    last_err = oa_err
     for w in (oa_data or {}).get("results") or []:
         wt = w.get("title") or ""
         sim = title_similarity(title_guess, wt)
@@ -434,10 +543,10 @@ def search_by_title(title_guess):
         return best, "ok"
 
     # 2. Crossref 标题检索补充（覆盖 OpenAlex 未收录或近刊论文）
-    cr_url = "https://api.crossref.org/works?query.bibliographic=" + urllib.parse.quote(title_guess[:180]) + "&rows=3"
+    cr_url = _with_crossref_mailto(
+        "https://api.crossref.org/works?query.bibliographic=" + urllib.parse.quote(title_guess[:180]) + "&rows=3"
+    )
     cr_data, cr_err = _http_get_json(cr_url, timeout=12)
-    if cr_err != "ok" and last_err == "ok":
-        last_err = cr_err
     items = ((cr_data or {}).get("message") or {}).get("items") or []
     for it in items:
         wt = (it.get("title") or [""])[0]
@@ -462,13 +571,15 @@ def search_by_title(title_guess):
         if best.get("doi") and best.get("source") == "crossref" and best_sim >= 0.65:
             best["is_retracted"] = check_openalex_retracted(best["doi"])
         return best, "ok"
-    return None, last_err
+    return None, _pick_lookup_error(oa_err, cr_err)
 
 
 def check_openalex_retracted(doi):
     if not doi:
         return False
-    url = "https://api.openalex.org/works/https://doi.org/" + urllib.parse.quote(_norm_doi(doi), safe="/:") + "?select=is_retracted"
+    url = _with_openalex_params(
+        "https://api.openalex.org/works/https://doi.org/" + urllib.parse.quote(_norm_doi(doi), safe="/:") + "?select=is_retracted"
+    )
     data, _ = _http_get_json(url, timeout=6)
     return bool((data or {}).get("is_retracted", False))
 

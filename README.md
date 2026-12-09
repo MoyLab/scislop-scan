@@ -75,7 +75,7 @@
   - **可选（Linux / macOS 系统命令行工具 `poppler`）**：
     - macOS: `brew install poppler`
     - Ubuntu / Debian: `sudo apt-get install poppler-utils`
-  - **无 Node.js 依赖**：参考文献核验脚本已完全使用纯 Python 公开 API，无需安装 Node.js 或申请任何 API Key。
+  - **无 Node.js 依赖**：参考文献核验脚本已完全使用纯 Python 公开 API，无需安装 Node.js 或申请任何 API Key。如需更高 OpenAlex 并发配额减少 `429` 限流，可按需配置 `OPENALEX_API_KEY`（支持逗号/换行分隔多个 Key 轮询）或 `~/.config/scislop-scan/openalex_keys.txt`（已装 `get-paper` 时自动复用 `~/.config/get-paper/openalex_keys.txt`）。
 
 ---
 
