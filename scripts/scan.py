@@ -376,6 +376,9 @@ def score_paper(probe_res, cite_res=None, paper_type="auto", probe_level=None):
     stop = tm.get("stopword_ratio")
     long_w = tm.get("long_word_ratio")
     p1 = tm.get("first_person_per_1k")
+    ps = tm.get("prose_slop") or {}
+    ps_sigs = ps.get("signals") or []
+    prose_slop_warning = False
 
     if tp_cnt >= 3:
         d5 -= 13
@@ -400,15 +403,53 @@ def score_paper(probe_res, cite_res=None, paper_type="auto", probe_level=None):
         d5 -= 2
         reasons5.append(f"长词占比偏高(long10={long_w:.3f})")
 
+    # 现代 LLM 学术润色腔（Prose Slop）检测与扣分（单项扣分汇总上限 9 分）
+    ps_pen = 0
+    ps_notes = []
+    if "ai_buzzwords_high" in ps_sigs:
+        ps_pen += 3
+        ex_str = ", ".join(ps.get("ai_buzzwords_examples") or [])
+        ps_notes.append(f"LLM润色热词偏高({ps.get('ai_buzzwords_per_1k')}/1k: {ex_str})")
+    if "participle_tail_high" in ps_sigs:
+        ps_pen += 2
+        pt_ex = ", ".join(ps.get("participle_tail_examples") or [])
+        ps_notes.append(f"逗号分词结果尾偏高({ps.get('participle_tail_per_1k')}/1k: {pt_ex})")
+    if "neg_parallelism_high" in ps_sigs:
+        ps_pen += 2
+        ps_notes.append(f"否定对偶模板偏高({ps.get('neg_parallelism_per_1k')}/1k)")
+    if "mid_colon_or_semi_high" in ps_sigs:
+        ps_pen += 1
+        ps_notes.append(f"句中冒号/分号拼接偏高(colon={ps.get('mid_colon_per_1k')}/1k, semi={ps.get('semicolon_per_1k')}/1k)")
+    if "hyphen_stacking_high" in ps_sigs:
+        ps_pen += 2
+        ps_notes.append(f"连字符前置定语堆叠({ps.get('hyphen_compound_per_1k')}/1k)")
+
+    if ps_pen > 0:
+        ps_pen = min(9, ps_pen)
+        d5 -= ps_pen
+        reasons5.extend(ps_notes)
+    if len(ps_sigs) >= 3:
+        prose_slop_warning = True
+        ex_list = ", ".join(ps.get("ai_buzzwords_examples") or [])
+        action_items.append(
+            f"[行文润色腔] 命中多项 LLM 学术润色腔指标({', '.join(ps_sigs)}；热词样例: {ex_list or 'none'}；"
+            f"分词结果尾 {ps.get('participle_tail_count', 0)} 处；否定对偶 {ps.get('neg_parallelism_count', 0)} 处)："
+            f"建议对正文逐句去 AI 味精修（拆解分词结果尾与套话词），实证数据本身不受影响。"
+        )
+
     d5 = max(0, d5)
-    d5_ev = "；".join(reasons5) if reasons5 else "未命中 PPS 机器改写词库，功能词与长词分布正常"
+    d5_ev = "；".join(reasons5) if reasons5 else "未命中 PPS 洗稿词库与现代 LLM 润色腔阈值，措辞自然"
     d5_status = "PASS" if d5 >= 12 else ("WATCH" if d5 >= 7 else "ALERT")
     dims.append({
         "key": "linguistic_originality",
         "name": "语言自然度与原创措辞",
         "score": d5,
         "max_score": d5_max,
-        "metrics": f"tortured={tp_cnt}, stop={stop if stop is not None else '-'}, long10={long_w if long_w is not None else '-'}, p1={p1 if p1 is not None else '-'}/1k",
+        "metrics": (
+            f"tortured={tp_cnt}, ai_w={ps.get('ai_buzzwords_per_1k', '-')}/1k, "
+            f"part={ps.get('participle_tail_per_1k', '-')}/1k, neg={ps.get('neg_parallelism_per_1k', '-')}/1k, "
+            f"hyph={ps.get('hyphen_compound_per_1k', '-')}/1k, stop={stop if stop is not None else '-'}"
+        ),
         "evidence": d5_ev,
         "status": d5_status,
     })
@@ -464,7 +505,7 @@ def score_paper(probe_res, cite_res=None, paper_type="auto", probe_level=None):
     total_score = round(raw_sum * 100 / raw_max) if raw_max > 0 else 0
     grade = grade_from_score(total_score)
 
-    # 结合硬红旗确定最终风险档位
+    # 结合硬红旗与现代 LLM 润色腔确定最终风险档位
     if probe_res.get("errors"):
         risk_level = "ALERT"
     elif (
@@ -474,10 +515,32 @@ def score_paper(probe_res, cite_res=None, paper_type="auto", probe_level=None):
         or (has_pi and "injection_phrases" in pi_vecs)
     ):
         risk_level = "ALERT"
-    elif total_score < 75 or len(red_flags) == 1 or (not is_non_empirical and abs_nums >= 3 and figs <= 1 and bitmaps == 0):
+    elif (
+        total_score < 75
+        or len(red_flags) == 1
+        or prose_slop_warning
+        or (not is_non_empirical and abs_nums >= 3 and figs <= 1 and bitmaps == 0)
+    ):
         risk_level = "WATCH"
     else:
         risk_level = "CLEAR"
+
+    # 双轨拆解：实证与真实性轨 (d1+d2+d3+d6) vs 行文与原创轨 (d4+d5)
+    emp_keys = {"empirical_assets", "stat_consistency", "citation_integrity", "document_security"}
+    prose_keys = {"structural_coherence", "linguistic_originality"}
+    emp_score = sum(d["score"] for d in dims if d["key"] in emp_keys and d["score"] is not None)
+    emp_max = sum(d["max_score"] for d in dims if d["key"] in emp_keys and d["score"] is not None)
+    prose_score = sum(d["score"] for d in dims if d["key"] in prose_keys and d["score"] is not None)
+    prose_max = sum(d["max_score"] for d in dims if d["key"] in prose_keys and d["score"] is not None)
+    dual_track = {
+        "empirical_score": emp_score,
+        "empirical_max": emp_max,
+        "empirical_pct": round(emp_score * 100 / emp_max) if emp_max else 0,
+        "prose_score": prose_score,
+        "prose_max": prose_max,
+        "prose_pct": round(prose_score * 100 / prose_max) if prose_max else 0,
+        "prose_slop_warning": prose_slop_warning,
+    }
 
     # 四查正向反证汇总
     four_checks = {
@@ -506,6 +569,7 @@ def score_paper(probe_res, cite_res=None, paper_type="auto", probe_level=None):
         "total_score": total_score,
         "grade": grade,
         "risk_level": risk_level,
+        "dual_track": dual_track,
         "dimensions": dims,
         "red_flags": red_flags,
         "four_checks": four_checks,
@@ -550,9 +614,19 @@ def render_markdown(report_bundle):
     for i, p in enumerate(papers, 1):
         scale_note = "" if p["cite_audited"] else f"（离线模式按 {p['raw_score']}/{p['raw_max']} 线性折算）"
         title_str = f"{p['paper_title']} (`{p['filename']}`)" if p.get("paper_title") else p["filename"]
+        dt = p.get("dual_track") or {}
+        track_note = ""
+        if dt.get("prose_slop_warning") and dt.get("empirical_pct", 0) >= 75:
+            track_note = "（**`PROSE_SLOP_WARNING`**：实证基础稳健，但正文存在明显 LLM 润色腔，建议去 AI 味精修）"
+        elif dt.get("prose_slop_warning"):
+            track_note = "（**`PROSE_SLOP_WARNING`**：正文存在明显 LLM 润色腔）"
         lines.extend([
             f"### {i}. {title_str}",
             f"**Score: {p['total_score']}/100 (Grade: {p['grade']} · {p['risk_level']})**{scale_note}",
+            (
+                f"> 双轨拆解：实证与真实性 **{dt.get('empirical_score', 0)}/{dt.get('empirical_max', 70)} ({dt.get('empirical_pct', 0)}%)** "
+                f"· 行文与原创度 **{dt.get('prose_score', 0)}/{dt.get('prose_max', 30)} ({dt.get('prose_pct', 0)}%)**{track_note}"
+            ),
             "",
             "| 评估维度 | 得分 | 关键实测指标 | 扣分/状态依据 |",
             "| :--- | :---: | :--- | :--- |",

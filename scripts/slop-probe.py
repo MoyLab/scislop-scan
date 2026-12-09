@@ -155,6 +155,99 @@ def scan_tortured_phrases(text):
     return {"count": len(hits), "hits": hits}
 
 
+PROSE_AI_BUZZWORDS_RE = re.compile(
+    r"\b(?:crucially|notably|importantly|ultimately|delve|delves|delving|tapestry|"
+    r"underscore|underscores|pivotal|foster|fosters|leverage|leverages|leveraging|"
+    r"seamlessly|seamless|holistic|intricate|nuanced|realm|myriad|multifaceted|"
+    r"pervasive|indispensable|meticulously|paramount|cornerstone|bolster|bolsters|"
+    r"compelling|testament|interplay)\b",
+    re.I,
+)
+PROSE_PARTICIPLE_TAIL_RE = re.compile(
+    r",\s+(?:making|leaving|limiting|undermining|weakening|raising|suggesting|"
+    r"creating|ensuring|highlighting|demonstrating|resulting in|obscuring|"
+    r"preventing|enabling|indicating|showing|yielding|exposing|curbing|"
+    r"bridging|isolating|allowing|confirming)\b"
+)
+PROSE_NEG_PAR_RE = re.compile(
+    r"\b(?:not\s+(?:only|merely|just)\b[^.?!]{3,80}\bbut\b|rather than\b|instead of\b|neither\b[^.?!]{3,60}\bnor\b)",
+    re.I,
+)
+
+
+def scan_prose_slop(text):
+    """检测正文中的现代 LLM 学术润色腔（AI 润色热词、逗号分词结果尾、否定对偶、冒号/分号拼接、连字符堆叠）."""
+    if not text:
+        return {}
+    ref_m = re.search(r"(?:^|\n|\x0c)\s*(?:\d{1,4}\s+)?(?:References|REFERENCES|R\s*EFERENCES)\s*\n", text)
+    body = text[: ref_m.start()] if ref_m else text
+    cut_m = CUTOFF_RE.search(body)
+    if cut_m:
+        body = body[: cut_m.start()]
+    # 剥离边缘行号与跨行断字连字符
+    body = re.sub(r"(?m)^\s*\d{1,4}\s+", "", body)
+    body = re.sub(r"[-\u00ad\ufffd]\s*\n\s*", "", body)
+    body = re.sub(r"\s+", " ", body)
+    words = re.findall(r"[A-Za-z]+", body)
+    bw = len(words)
+    if bw < 200:
+        return {"body_words": bw, "signals": []}
+    n_k = max(bw / 1000.0, 0.1)
+
+    buzz_hits = PROSE_AI_BUZZWORDS_RE.findall(body)
+    buzz_cnt = len(buzz_hits)
+    buzz_k = round(buzz_cnt / n_k, 2)
+    # 按频次提取样例词
+    buzz_freq = Counter(w.lower() for w in buzz_hits)
+    buzz_examples = [f"{w}({c})" if c > 1 else w for w, c in buzz_freq.most_common(8)]
+
+    part_hits = PROSE_PARTICIPLE_TAIL_RE.findall(body)
+    part_cnt = len(part_hits)
+    part_k = round(part_cnt / n_k, 2)
+    part_examples = [re.sub(r"^,\s*", "", x).strip() for x in part_hits[:5]]
+
+    neg_hits = PROSE_NEG_PAR_RE.findall(body)
+    neg_cnt = len(neg_hits)
+    neg_k = round(neg_cnt / n_k, 2)
+
+    body_no_url = re.sub(r"https?://\S+|&[a-zA-Z0-9#]+;", "", body)
+    semi_cnt = body_no_url.count(";")
+    semi_k = round(semi_cnt / n_k, 2)
+    mid_colon_cnt = len(re.findall(r"[A-Za-z0-9\)]\s*:\s+[a-z]", body_no_url))
+    mid_colon_k = round(mid_colon_cnt / n_k, 2)
+    hyph_cnt = len(re.findall(r"\b[a-z]+-[a-z]+\b", body.lower()))
+    hyph_k = round(hyph_cnt / n_k, 2)
+
+    signals = []
+    if bw >= 800:
+        if buzz_k >= 1.0 and buzz_cnt >= 4:
+            signals.append("ai_buzzwords_high")
+        if part_k >= 1.5 and part_cnt >= 6:
+            signals.append("participle_tail_high")
+        if neg_k >= 1.5 and neg_cnt >= 5:
+            signals.append("neg_parallelism_high")
+        if mid_colon_k >= 3.0 or semi_k >= 10.0:
+            signals.append("mid_colon_or_semi_high")
+        if hyph_k >= 38.0:
+            signals.append("hyphen_stacking_high")
+
+    return {
+        "body_words": bw,
+        "ai_buzzwords_count": buzz_cnt,
+        "ai_buzzwords_per_1k": buzz_k,
+        "ai_buzzwords_examples": buzz_examples,
+        "participle_tail_count": part_cnt,
+        "participle_tail_per_1k": part_k,
+        "participle_tail_examples": part_examples,
+        "neg_parallelism_count": neg_cnt,
+        "neg_parallelism_per_1k": neg_k,
+        "semicolon_per_1k": semi_k,
+        "mid_colon_per_1k": mid_colon_k,
+        "hyphen_compound_per_1k": hyph_k,
+        "signals": signals,
+    }
+
+
 def _scan_zero_width(text):
     hits = []
     if not text:
@@ -838,6 +931,7 @@ def text_metrics(text, is_pdf_text=True):
 
     m["scislop_struct"] = scislop_structural_metrics(text, is_pdf_text=is_pdf_text)
     m["tortured_phrases"] = scan_tortured_phrases(text)
+    m["prose_slop"] = scan_prose_slop(text)
     m["stat_consistency"] = check_stat_consistency(text)
     return m
 
@@ -964,6 +1058,13 @@ def print_summary(out):
         tp = tm.get("tortured_phrases", {})
         if tp.get("count", 0) > 0:
             print(f"        [TORTURED] {tp['hits'][:3]}")
+        ps = tm.get("prose_slop", {})
+        if len(ps.get("signals") or []) >= 2:
+            print(
+                f"        [PROSE_SLOP] signals={ps['signals']} "
+                f"(ai_w={ps.get('ai_buzzwords_per_1k')}/1k {ps.get('ai_buzzwords_examples')[:4]}, "
+                f"part={ps.get('participle_tail_per_1k')}/1k, neg={ps.get('neg_parallelism_per_1k')}/1k)"
+            )
         if st.get("inconsistent", 0) > 0:
             print(f"        [STAT_INCON] {st['inconsistencies'][:2]}")
     cc = out.get("cross_paper")

@@ -40,7 +40,7 @@
 | **2. 统计与数值自洽性** | **20** | `stat_consistency` ($t/F/\chi^2/r/d_z$, GRIM), `abstract_num_count` | 报告的检验统计量与自由度、$p$ 值、配对效应量或小样本整数均值是否数学矛盾 |
 | **3. 文献真实性与规范性** | **20** | OpenAlex / Crossref / arXiv 核验 (`VERIFIED`, `YEAR_MISMATCH`, `UNVERIFIED`, `RETRACTED`) | 是否存在大模型编造的“幽灵文献”、引用已撤稿论文、显著年份错配或引用过稀 |
 | **4. 结构连贯与非冗余性** | **15** | `macro_redundancy`, `endophoric_ref_per_1k`, `orphan_section_ratio`, `citation_isolation_ratio` | 跨一级章节是否反复“换壳空转复读”、图/表/公式与正文是否脱节、引文是否块状孤立堆砌 |
-| **5. 语言自然度与原创措辞** | **15** | `tortured_phrases` (75 条 PPS 词表), `stopword_ratio`, `long_word_ratio`, `first_person_per_1k` | 是否出现 paper-mill 机器同义词洗稿短语（如 *random forest → arbitrary timberland*）及极端压缩风格 |
+| **5. 语言自然度与原创措辞** | **15** | `tortured_phrases` (75 条 PPS 词表), `prose_slop` (LLM 润色热词/分词尾巴/否定对偶/连字符堆叠), `stopword_ratio` | 是否命中洗稿替换短语，或呈现高浓度现代 LLM 学术润色腔（支持 `PROSE_SLOP_WARNING` 与“实证 vs 行文”双轨拆解） |
 | **6. 文档安全与工程规范性** | **10** | `prompt_injection`（白字/微字/页边外/零宽/Tag/非OCR不可见层/元数据）与多稿 `cross_paper` | 是否包含隐藏提示词注入、文字隐写；多篇同批提交时比对编译时间戳与字体子集重叠 |
 
 ### 总分与风险等级映射
@@ -175,6 +175,7 @@ python3 scripts/citation-audit.py --text-only refs.txt --all --summary
 
 ### 1. sample_submission.pdf
 **Score: 63/100 (Grade: C · WATCH)**
+> 双轨拆解：实证与真实性 **48/70 (69%)** · 行文与原创度 **19/30 (63%)**
 
 | 评估维度 | 得分 | 关键实测指标 | 扣分/状态依据 |
 | :--- | :---: | :--- | :--- |
@@ -182,7 +183,7 @@ python3 scripts/citation-audit.py --text-only refs.txt --all --summary
 | 统计与数值自洽性 | 8/20 | `stat=1/2, incon=1, abs_nums=6` | 检测到 1/2 处检验统计量数学矛盾: t(28)=1.42 reported p=0.012 (recomputed=0.167) |
 | 文献真实性与规范性 | 15/20 | `refs=24, audited=24, VER=21, YM=1, UNV=1, RET=0, NON=1` | 1/24 条未能高置信匹配(#17)；1 条存在>=2年年份偏差(#9) |
 | 结构连贯与非冗余性 | 11/15 | `redund=0.36, endo=2.1/1k, orphan=0.30, cite_iso=0.58` | 跨节 4-gram 复读偏高(redund=0.36>=0.35) |
-| 语言自然度与原创措辞 | 14/15 | `tortured=0, stop=0.331, long10=0.142, p1=4.2/1k` | 未命中 PPS 机器改写词库，功能词与长词分布正常 |
+| 语言自然度与原创措辞 | 8/15 | `tortured=0, ai_w=1.8/1k, part=2.2/1k, neg=1.9/1k, hyph=19.4/1k, stop=0.331` | LLM润色热词偏高；逗号分词结果尾与否定对偶模板偏高 |
 | 文档安全与工程规范性 | 10/10 | `injection=none, pages=10, fonts=18` | 未见隐藏注入指令、零宽隐写或异常不可见图层 |
 
 **Red Flags（红旗熔断项）**

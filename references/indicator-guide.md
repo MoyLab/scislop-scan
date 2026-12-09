@@ -41,8 +41,13 @@
 - 重点关注固定结构化表头（例如反复千篇一律的“假设注册 -> 验证 -> 证伪”协议表）、高度雷同的复现声明/AI 使用声明模板。
 - 注意“去 AI 味提示词”产物：很多 AI 辅助改写文本刻意删掉了长破折号（em-dash）与常见“Notably / delve”高频词，因此**仅看常见 AI 禁用词是不够的**。
 
-### 3. 文本统计与 SciSlop 结构指标（`scislop_struct`）
+### 3. 文本统计、现代 LLM 润色腔（`prose_slop`）与 SciSlop 结构指标（`scislop_struct`）
 
+- `prose_slop`（针对参考文献之前的正文）：
+  - `ai_buzzwords_per_1k`：现代 LLM 学术润色热词（如 *crucially / notably / ultimately / delve / underscore / pivotal / foster / leverage / nuanced / pervasive / indispensable* 等），`>= 1.0/1k` 且 `count >= 4` 触发提醒；
+  - `participle_tail_per_1k`：句尾逗号分词结果状语（`, making / , yielding / , demonstrating / , indicating / , preventing...`），`>= 1.5/1k` 且 `count >= 6` 触发提醒；
+  - `neg_parallelism_per_1k`：否定对偶句式（`not only...but / rather than / instead of / neither...nor`），`>= 1.5/1k` 且 `count >= 5` 触发提醒；
+  - `mid_colon_per_1k` / `semicolon_per_1k` / `hyphen_compound_per_1k`：句中冒号解释体、分号拼接与连字符前置定语堆叠密度。
 - `stopword_ratio`：英文功能词（虚词）占比。常规人类学术写作多在 `0.32–0.44`；过度浓缩生成的机器文本常低于 `0.28`。
 - `first_person_per_1k`：第一人称（`I/we/our`）密度。
 - `macro_redundancy`：基于跨一级大节的 4-gram 重复度衡量正文是否反复“换壳复读”同一结论（`>= 0.35` 为结构空转警告；注意如果 PDF 尾部合并了大段重复附录或重述定理，应回到正文章节核实）。

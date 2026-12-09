@@ -62,12 +62,15 @@
 
 ### 5. 语言自然度与原创措辞（15 分）
 
-评估指标：`tortured_phrases`（`count`、`hits`）、`stopword_ratio`、`long_word_ratio`、`first_person_per_1k`
+评估指标：`tortured_phrases`（`count`、`hits`）、`prose_slop`（LLM 润色热词、`participle_tail`、否定对偶 `neg_parallelism`、句中冒号/分号拼接、连字符堆叠）、`stopword_ratio`、`long_word_ratio`、`first_person_per_1k`
 
-- **15 分**：零命中 PPS 机器改写词库（`tortured_phrases.count == 0`），且功能词与长词分布落在正常区间（`stopword_ratio >= 0.28`、`long_word_ratio <= 0.24`）。
-- **10–13 分**：零机器改写词，但呈现明显过度压缩文本特征（`stopword_ratio < 0.26` 或大量长词堆叠 `> 0.24` 且零第一人称）。
+- **15 分**：零命中 PPS 机器改写词库且未触发任何现代 LLM 润色腔超标信号，功能词与长词分布正常（`stopword_ratio >= 0.28`）。
+- **10–13 分**：零 PPS 机器改写词，但呈现明显过度压缩文本特征（`stopword_ratio < 0.27`）或触发 1 项现代 LLM 润色腔特征。
+- **6–9 分**：未涉及实验造假，但触发 `>= 3` 项现代 LLM 润色腔超标信号（触发 `PROSE_SLOP_WARNING`），提示正文经明显 AI 润色/改写，建议逐句去 AI 味精修。
 - **3–6 分**：命中 `1–2` 条高置信 PPS 机器改写短语（例如把 *random forest* 改写为 *arbitrary timberland*），强烈提示使用了同义词洗稿工具。
-- **0–2 分**：命中 `>= 3` 条 PPS 机器改写短语。
+- **0–2 分**：命中 `>= 3` 条 PPS 机器改写短语或多项严重润色腔叠加。
+
+> **双轨拆解说明**：为避免将“**研究扎实但正文 AI 润色腔重**”与“**实验造假/空壳水文**”混为一谈，报告同步列出**实证与真实性轨（70 分，离线 50 分）**与**行文与原创轨（30 分）**双轨健康度百分比。
 
 ### 6. 文档安全与工程规范性（10 分）
 
@@ -89,4 +92,5 @@
 3. **`STAT_INCONSISTENCY`**：报告的 $t/F/\chi^2/r/d_z$ 检验或 GRIM 均值粒度数学自相矛盾；
 4. **`RETRACTED_CITATION`**：参考文献列表中包含 OpenAlex 标记已被撤稿（`is_retracted=true`）的论文；
 5. **`MISSING_EMPIRICAL_ASSETS`**：声明为实证方法研究却同时出现“零位图 + 极少图表 + 声明 seeds 却零方差”；
-6. **`MULTI_LAYER_SLOP_RESONANCE`**：同时命中 3 项及以上非注入类底层 slop 旗标（例如图件缺失 + 多种子零方差矛盾 + 低引用或极端停用词压缩共振）。
+6. **`MULTI_LAYER_SLOP_RESONANCE`**：同时命中 4 项及以上非注入类底层 slop 旗标（例如图件缺失 + 多种子零方差矛盾 + 低引用或极端停用词压缩共振）；
+7. **软提醒 `PROSE_SLOP_WARNING`（不升级造假级 `ALERT`）**：`prose_slop` 命中 `>= 3` 项现代 LLM 润色腔信号时将风险档位设为 `WATCH`，提醒用户进行行文去 AI 味精修。
