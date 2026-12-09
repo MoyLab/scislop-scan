@@ -6,3 +6,6 @@ __pycache__/
 *.png
 *.json
 !scripts/tortured_phrases.json
+# 测试与文档夹具需要入库：此前 *.json 会静默吞掉任何新增的 JSON 夹具
+!tests/**/*.json
+!references/*.json

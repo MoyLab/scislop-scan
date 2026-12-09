@@ -9,7 +9,7 @@
     --max-refs N                                 每篇核验参考文献条数上限 (默认 25)
     --all-refs                                   核验全部参考文献
     --no-cite                                    离线模式：跳过联网参考文献核验（按其余 80 分线性折算）
-    --workers N                                  引用核验并发线程数 (默认 3)
+    --workers N                                  引用核验并发线程数 (默认 2)
     --out PATH                                   将 Markdown 报告同时写入指定文件
     --json                                       输出结构化 JSON（而非 Markdown 报告）
 """
@@ -130,7 +130,7 @@ def extract_paper_title(path, probe_res):
     return ""
 
 
-def score_paper(probe_res, cite_res=None, paper_type="auto", probe_level=None):
+def score_paper(probe_res, cite_res=None, paper_type="auto"):
     """按 references/scoring-rubric.md 对单篇论文做 6 维百分制打分，返回完整评分结构."""
     tm = probe_res.get("text_metrics") or {}
     ss = tm.get("scislop_struct") or {}
@@ -475,6 +475,7 @@ def score_paper(probe_res, cite_res=None, paper_type="auto", probe_level=None):
     ]
     pages = info.get("Pages", "-")
     fonts_cnt = probe_res.get("font_count", "-")
+    partial = probe_res.get("probe_partial") or []
     if has_pi:
         snip = ""
         for k in pi_vecs:
@@ -493,6 +494,7 @@ def score_paper(probe_res, cite_res=None, paper_type="auto", probe_level=None):
             "snippet": snip,
             "pages": pages,
             "fonts": fonts_cnt,
+            "partial_signals": partial,
             "evidence": f"检出隐藏文字/指令向量({', '.join(pi_vecs)})，需区分是投稿平台统一防 AI 水印还是异常夹带",
         }
     else:
@@ -502,6 +504,7 @@ def score_paper(probe_res, cite_res=None, paper_type="auto", probe_level=None):
             "snippet": "",
             "pages": pages,
             "fonts": fonts_cnt,
+            "partial_signals": partial,
             "evidence": "未见隐藏注入指令、零宽隐写或异常不可见图层",
         }
 
@@ -649,6 +652,8 @@ def render_markdown(report_bundle):
                 f"> **Security Gate: `PASS`** — 未见隐藏提示词注入或异常隐形图层 · "
                 f"pages={sg.get('pages', '-')}, fonts={sg.get('fonts', '-')}"
             )
+        if sg.get("partial_signals"):
+            sg_line += f"（**探测降级**：未取到 {', '.join(sg['partial_signals'])} 信号，跨稿同源核对可能失效）"
         track_note = ""
         if dt.get("prose_slop_warning") and dt.get("empirical_pct", 0) >= 75:
             track_note = "（**`PROSE_SLOP_WARNING`**：实证基础稳健，但正文存在明显 LLM 润色腔，建议去 AI 味精修）"
@@ -741,7 +746,7 @@ def main():
                 txt, r["path"], max_refs=args.max_refs, audit_all=args.all_refs, workers=args.workers
             )
         scored_papers.append(
-            score_paper(r, cite_res=cite_res, paper_type=args.paper_type, probe_level=probe_mod.classify_level(r))
+            score_paper(r, cite_res=cite_res, paper_type=args.paper_type)
         )
 
     cite_desc = (
