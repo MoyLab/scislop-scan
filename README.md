@@ -1,6 +1,12 @@
+<div align="center">
+
+<img src="assets/logo.svg" alt="scislop-scan logo" width="128" height="128" />
+
 # scislop-scan
 
 **面向高校教师、科研团队与研究者的学术论文 AI Slop 量化体检与真实性审计工具（Agent Skill + 独立 CLI）**
+
+</div>
 
 > *A quantitative, explainable PDF audit skill and CLI tool for detecting AI-generated "slop", fabricated citations, statistical inconsistencies, tortured phrases, and hidden prompt injections in academic manuscripts.*
 
