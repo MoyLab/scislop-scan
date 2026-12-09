@@ -21,7 +21,7 @@ import urllib.request
 import xml.etree.ElementTree as ET
 from collections import Counter
 
-USER_AGENT = "SciSlopScan/1.0 (https://github.com/morningD/scislop-scan; mailto:scislop-scan@users.noreply.github.com)"
+USER_AGENT = "SciSlopScan/1.0 (https://github.com/MoyLab/scislop-scan; mailto:scislop-scan@users.noreply.github.com)"
 
 _OA_KEY_LOCK = threading.Lock()
 _OA_KEY_CACHE_SIG = None
