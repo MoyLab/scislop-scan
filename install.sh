@@ -2,8 +2,9 @@
 set -euo pipefail
 
 SKILL_NAME="scislop-scan"
-SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd -P)"
 WITH_AGENT=0
+SKIPPED=0
 
 for arg in "$@"; do
   case "$arg" in
@@ -32,8 +33,13 @@ link_target() {
     fi
     rm -f "$dst"
   elif [ -e "$dst" ]; then
+    if [ "$dst" -ef "$src" ]; then
+      echo "[OK] 当前目录已在目标位置（无需自软链）: $dst"
+      return 0
+    fi
     echo "[SKIP] 目标路径已存在非软链文件或目录: $dst (请手动检查后再安装)" >&2
-    return 1
+    SKIPPED=1
+    return 0
   fi
   ln -s "$src" "$dst"
   echo "[LINKED] $dst -> $src"
@@ -52,3 +58,7 @@ echo "安装完成！当前以下工具均可直接调用 ${SKILL_NAME}："
 echo "  - ~/.agents/skills/$SKILL_NAME (Antigravity / Codex / Skills CLI)"
 echo "  - ~/.claude/skills/$SKILL_NAME (Claude Code)"
 echo "  - ~/.config/opencode/skills/$SKILL_NAME (OpenCode)"
+if [ "$SKIPPED" -eq 1 ]; then
+  echo ""
+  echo "[WARN] 部分目标因存在已有非软链目录被跳过，请按上方提示检查后再执行。" >&2
+fi
