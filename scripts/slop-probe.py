@@ -990,9 +990,14 @@ def quick_flags(p):
 def cross_compare(results):
     if len(results) < 2:
         return None
-    x = {"producer_identical": len({r["pdfinfo"].get("Producer", "") for r in results}) == 1}
+    # 解析失败的 PDF 只返回 {"path", "errors"}，没有 pdfinfo/fonts；交叉对比必须跳过它们，
+    # 否则同批任何一篇损坏、加密或空文件都会让整批扫描抛 KeyError 而丢弃全部结果。
+    parsed = [r for r in results if r.get("pdfinfo")]
+    if len(parsed) < 2:
+        return None
+    x = {"producer_identical": len({r["pdfinfo"].get("Producer", "") for r in parsed}) == 1}
     dates = []
-    for r in results:
+    for r in parsed:
         d = parse_creation_date(r["pdfinfo"].get("CreationDate", ""))
         if d:
             dates.append((d, r["path"]))
@@ -1000,7 +1005,7 @@ def cross_compare(results):
     gaps = [(b[0] - a[0]).total_seconds() for a, b in zip(dates, dates[1:])]
     x["creation_date_sorted"] = [f"{d.isoformat()} {p}" for d, p in dates]
     x["creation_gaps_seconds"] = gaps
-    font_sets = [set(r.get("fonts", [])) for r in results]
+    font_sets = [set(r.get("fonts", [])) for r in parsed]
     inter = set.intersection(*font_sets) if font_sets else set()
     x["font_subset_overlap_count"] = len(inter)
     x["font_subset_overlap_sample"] = sorted(inter)[:10]
@@ -1019,6 +1024,9 @@ def classify_level(p):
     """分层风险判定：避免常见实证瑕疵凑满3个即误报 ALERT。"""
     flags = p.get("quick_flags", [])
     pi = p.get("prompt_injection", {})
+    if p.get("errors"):
+        # 无法解析的稿件不能判 CLEAN（与 scan.py 的 risk_level 口径一致）
+        return "ALERT"
     if (
         pi.get("has_alert")
         or (set(flags) & HARD_FLAGS)
@@ -1051,6 +1059,8 @@ def print_summary(out):
         )
         if flags:
             print(f"        flags: {', '.join(flags)}")
+        if p.get("errors"):
+            print(f"        [ERROR] {p['errors'][:2]}")
         if pi.get("has_alert"):
             for k in ("injection_phrases", "white_text", "tiny_text", "offpage_text", "zero_width_chars", "invisible_render_or_ocg", "metadata_injection"):
                 if pi.get(k):
