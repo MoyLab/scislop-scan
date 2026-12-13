@@ -1,9 +1,10 @@
 #!/usr/bin/env python3
-"""NDLD v0.3 可解释叙事逻辑链与 AI 写作体制检测模块（纯标准库，零第三方 ML 依赖）.
+"""NDLD v0.5 可解释叙事逻辑链与 AI 写作体制检测模块（纯标准库，零第三方 ML 依赖）.
 
-基于 CS Benchmark v2 (137 篇 CS PDF) 严格训练集拟合的固化参数 ndld_model_v03.json：
-- Regime 1 (choppy_slop): 逻辑断层 + 句式单调 + 否定对偶 (NB x L2-LogReg 几何交叉印证)
-- Regime 2 (fluent_polish): 分词结果尾 + AI套话热词 + 空洞修辞 + 时间人名模板 (NB x L2-LogReg 几何交叉印证)
+基于 CS Benchmark v3 (822 篇多源 CS 论文) 严格训练集拟合的固化参数 ndld_model_v05.json：
+- 8 维跨源稳健特征的 Bounded-LLR Bayes 联合后验（单特征似然比封顶 ±1.4，免疫单特征 outlier 过拟合）
+- Regime 1 (choppy_slop): 叙事语义断层 + 相邻话题失连 + 否定对偶
+- Regime 2 (fluent_polish): 散文揭示冒号 + 分词结果尾 + 三连排比 + LLM高频词 + 模板开篇
 - Regime 3 (ungrounded_draft): 裸指代/空壳名词 + 未定义定冠词概念 + 模板开篇 (无监督零底噪单侧尾部通道)
 """
 from collections import Counter
@@ -13,7 +14,7 @@ import os
 import re
 import statistics
 
-MODEL_PATH = os.path.join(os.path.dirname(os.path.abspath(__file__)), "ndld_model_v03.json")
+MODEL_PATH = os.path.join(os.path.dirname(os.path.abspath(__file__)), "ndld_model_v05.json")
 _MODEL_CACHE = None
 
 WATERMARK_LINE_RE = re.compile(
@@ -142,18 +143,42 @@ EMPTY_PROMO_RE = re.compile(
     r")\b",
     re.I,
 )
+PROSE_COLON_RE = re.compile(
+    r"(?:^|[.!?]\s+|\n)([^.!?\n]{15,180}?):\s+([A-Za-z][A-Za-z0-9,\-\(\)\s]{8,})"
+)
+NON_PROSE_PREFIX_RE = re.compile(r"(?i)(?:https?|ftp|\bFig\.?|\bTable|\bEq\.?|\bSec\.?|\bAlgorithm|\bListing|\d)$")
+RULE_OF_THREE_RE = re.compile(
+    r"\b[a-z][a-z\-]{2,}(?:\s+[a-z][a-z\-]{2,}){0,2},\s+"
+    r"[a-z][a-z\-]{2,}(?:\s+[a-z][a-z\-]{2,}){0,2},\s+and\s+"
+    r"[a-z][a-z\-]{2,}(?:\s+[a-z][a-z\-]{2,}){0,2}\b"
+)
+CLAUDE_STYLE_RE = re.compile(
+    r"(?i)\b(?:"
+    r"operationaliz(?:e|es|ed|ing)|upshot|principled|systematically|comprehensive|"
+    r"bridge\s+the\s+gap|paradigm|landscape|notably|importantly|critically|fundamentally|"
+    r"interplay|nuanced|multifaceted|holistic|leverag(?:e|es|ing)|foster(?:s|ing)?|"
+    r"underscor(?:e|es|ing)|bolster(?:s|ing)?|seamless(?:ly)?|intricate|pivotal|"
+    r"compelling|realm|myriad|elucidat(?:e|es|ing)|delineat(?:e|es|ing)|substantiat(?:e|es|ing)"
+    r")\b"
+)
+TECH_ASIDE_RE = re.compile(
+    r"(?i)\((?:e\.g\.|i\.e\.|cf\.|see\s+(?:sec\.|section|fig\.|figure|table|eq\.|appendix)|"
+    r"respectively|hereafter|denoted\s+by|assuming|where\s+[a-z]\s*[=<>])"
+)
 
 FEATURE_META = {
+    "prose_colon_k": ("散文句中冒号揭示", "长从句后以冒号展开阐释的频次 (/1k词)", True),
+    "adj_jaccard_low_ratio": ("相邻句话题断层率", "相邻句实词 Jaccard 重叠低于 0.08 的比例", True),
     "jump": ("叙事语义断层率", "相邻句既无实词重叠也无连接/回指词的比例", True),
-    "inv_ent": ("句首结构单调度", "1 - 句首语法槽位熵（越高越模板化）", True),
+    "rule_of_three_k": ("三连并列修辞密度", "`A, B, and C` 对称三元组短语密度 (/1k词)", True),
+    "body_part_tail_k": ("逗号分词结果尾", "正文 `, making / , ensuring / , highlighting` (/1k词)", True),
+    "body_neg_par_k": ("否定对偶模板", "正文 `not only...but / rather than / instead of` (/1k词)", True),
+    "claude_style_k": ("LLM 学术高频词密度", "正文 `operationalize / principled / nuanced / interplay...` (/1k词)", True),
     "ta": ("模板开篇占比", "Time/Author/System-Verb 开篇句占比", True),
     "vague": ("悬空裸指代密度", "This/These+动词 与 these issues 等空壳名词 (/1k词)", True),
     "undef": ("未定义概念密度", "首次出现未解释的 the proposed/complete... (/1k词)", True),
-    "body_part_tail_k": ("逗号分词结果尾", "正文 `, making / , ensuring / , highlighting` (/1k词)", True),
-    "body_neg_par_k": ("否定对偶模板", "正文 `not only...but / rather than / instead of` (/1k词)", True),
-    "body_buzz_k": ("AI 润色热词密度", "正文 `crucially / delve / leverage / seamlessly...` (/1k词)", True),
+    "body_buzz_k": ("传统润色热词密度", "正文 `crucially / delve / leverage / seamlessly...` (/1k词)", True),
     "empty_promo_k": ("空洞宏大修辞", "叙事区 `pave the way / paradigm shift...` (/1k词)", True),
-    "sent_len_uniformity": ("句长均质度", "1 - 正文句长变异系数 CV（越高越匀速单调）", True),
 }
 
 META_FILLER_RE = re.compile(
@@ -189,15 +214,17 @@ PAREN_ACR_RE = re.compile(r"\(([A-Z][A-Za-z0-9\-]{1,7})\)")
 REGIME_EVIDENCE_ORDER = {
     "ungrounded_draft": [
         "ungrounded_def_np", "bare_anaphora_or_shell", "semantic_jump",
-        "participle_tail", "empty_promo", "neg_parallelism",
+        "prose_colon", "participle_tail", "neg_parallelism",
     ],
     "fluent_polish": [
-        "empty_promo", "participle_tail", "bare_anaphora_or_shell",
-        "ungrounded_def_np", "neg_parallelism", "semantic_jump",
+        "prose_colon", "participle_tail", "rule_of_three", "claude_style",
+        "empty_promo", "bare_anaphora_or_shell", "ungrounded_def_np",
+        "neg_parallelism", "semantic_jump",
     ],
     "choppy_slop": [
-        "neg_parallelism", "semantic_jump", "bare_anaphora_or_shell",
-        "ungrounded_def_np", "participle_tail", "empty_promo",
+        "semantic_jump", "neg_parallelism", "prose_colon",
+        "bare_anaphora_or_shell", "ungrounded_def_np", "participle_tail",
+        "rule_of_three", "claude_style", "empty_promo",
     ],
 }
 
@@ -208,17 +235,20 @@ EVIDENCE_FEATURE_MAP = {
     "participle_tail": "body_part_tail_k",
     "empty_promo": "empty_promo_k",
     "neg_parallelism": "body_neg_par_k",
+    "prose_colon": "prose_colon_k",
+    "rule_of_three": "rule_of_three_k",
+    "claude_style": "claude_style_k",
 }
 
 REGIME_CORE_EVIDENCE = {
     "ungrounded_draft": {"ungrounded_def_np", "bare_anaphora_or_shell"},
-    "fluent_polish": {"empty_promo", "participle_tail"},
+    "fluent_polish": {"prose_colon", "participle_tail", "rule_of_three"},
     "choppy_slop": {"neg_parallelism", "semantic_jump"},
 }
 
 
 def load_model():
-    """延迟加载固化模型参数 ndld_model_v03.json."""
+    """延迟加载固化模型参数 ndld_model_v05.json."""
     global _MODEL_CACHE
     if _MODEL_CACHE is None:
         with open(MODEL_PATH, "r", encoding="utf-8") as f:
@@ -236,18 +266,17 @@ def _sigmoid(z):
     return 1.0 / (1.0 + math.exp(-z))
 
 
-def _kde_density(x, samples, bw):
-    n = len(samples)
-    if n == 0:
-        return 1e-6
-    inv_bw = 1.0 / bw
-    norm = 1.0 / (math.sqrt(2.0 * math.pi) * bw * n)
+def _weighted_kde_density(x, weighted_pts, bw):
+    if not weighted_pts:
+        return 1e-5
+    inv_2bw2 = 0.5 / (bw * bw)
+    norm = 1.0 / (bw * math.sqrt(2.0 * math.pi))
     acc = 0.0
-    for s in samples:
-        z = (x - s) * inv_bw
-        if abs(z) < 8.0:
-            acc += math.exp(-0.5 * z * z)
-    return max(norm * acc, 1e-6)
+    for xi, wi in weighted_pts:
+        d = x - xi
+        if d * d * inv_2bw2 < 35.0:
+            acc += wi * math.exp(-d * d * inv_2bw2)
+    return max(norm * acc, 1e-5)
 
 
 def clean_pdf_text(raw):
@@ -396,19 +425,24 @@ def _extract_features_and_evidence(raw_text):
     nk = narr_word_cnt / 1000.0
     bk = body_word_cnt / 1000.0
 
-    # 1. 语义断层跳变 + 例句
+    # 1. 语义断层跳变 + 相邻话题失连 + 例句
     jumps = 0
+    low_jac = 0
     jump_examples = []
     for a, b in zip(narr_sents, narr_sents[1:]):
         ca_w, cb_w = _content_words(a), _content_words(b)
-        if not ca_w or not cb_w:
-            continue
-        jacc = len(ca_w & cb_w) / len(ca_w | cb_w)
-        if jacc < 0.06 and not CONN_HEAD_RE.search(b) and not ANAPHORA_HEAD_RE.search(b):
+        if ca_w and cb_w:
+            jacc = len(ca_w & cb_w) / len(ca_w | cb_w)
+        else:
+            jacc = 0.0
+        if jacc < 0.08:
+            low_jac += 1
+        if ca_w and cb_w and jacc < 0.06 and not CONN_HEAD_RE.search(b) and not ANAPHORA_HEAD_RE.search(b):
             jumps += 1
             if len(jump_examples) < 2:
                 jump_examples.append(f"\"{_clip_snippet(a, 78)}\" -> \"{_clip_snippet(b, 85)}\"")
     jump = round(jumps / max(1, len(narr_sents) - 1), 3)
+    adj_jaccard_low_ratio = round(low_jac / max(1, len(narr_sents) - 1), 3)
 
     # 2. 句首结构熵 & 模板开篇占比
     slots = [_classify_opener(s) for s in narr_sents]
@@ -452,16 +486,41 @@ def _extract_features_and_evidence(raw_text):
                     ungrounded_examples.append(f"[{gm.group(0)}] {_clip_snippet(s)}")
     undef = round(ungrounded_cnt / n_k_sent, 2)
 
-    # 4. 正文润色腔 + 叙事区空洞修辞 + 例句
+    # 4. 正文润色腔 + 叙事区空洞修辞 + v0.5 跨源修辞/结构特征 + 例句
     part_cnt = len(PROSE_PARTICIPLE_TAIL_RE.findall(body_txt))
     neg_cnt = len(PROSE_NEG_PAR_RE.findall(body_txt))
     buzz_cnt = len(PROSE_AI_BUZZWORDS_RE.findall(body_txt))
     promo_cnt = len(EMPTY_PROMO_RE.findall(narr_txt))
 
+    body_clean = strip_refs(cleaned)
+    bk_clean = max(len(re.findall(r"[A-Za-z]+", body_clean)), 200) / 1000.0
+    rule3_hits = list(RULE_OF_THREE_RE.finditer(body_clean))
+    claude_hits = list(CLAUDE_STYLE_RE.finditer(body_clean))
+
+    body_raw = _strip_refs_strict(cleaned)
+    bk_raw = max(len(re.findall(r"[A-Za-z]+", body_raw)), 200) / 1000.0
+    body_one = re.sub(r"\s+", " ", body_raw)
+    prose_colon_cnt = 0
+    prose_colon_examples = []
+    for m in PROSE_COLON_RE.finditer(body_one):
+        left = m.group(1).strip()
+        right = m.group(2).strip()
+        if NON_PROSE_PREFIX_RE.search(left):
+            continue
+        if len(re.findall(r"[A-Za-z]+", left)) >= 4 and len(re.findall(r"[A-Za-z]+", right)) >= 3:
+            prose_colon_cnt += 1
+            if len(prose_colon_examples) < 2:
+                prose_colon_examples.append(_clip_snippet(m.group(0)))
+
+    tech_aside_k = round(len(TECH_ASIDE_RE.findall(body_raw)) / bk_raw, 3)
+
     body_part_tail_k = round(part_cnt / bk, 3)
     body_neg_par_k = round(neg_cnt / bk, 3)
     body_buzz_k = round(buzz_cnt / bk, 3)
     empty_promo_k = round(promo_cnt / nk, 3)
+    prose_colon_k = round(prose_colon_cnt / bk_raw, 3)
+    rule_of_three_k = round(len(rule3_hits) / bk_clean, 3)
+    claude_style_k = round(len(claude_hits) / bk_clean, 3)
 
     body_sents_ge6 = [s for s in body_sents if len(re.findall(r"[A-Za-z]+", s)) >= 6]
     sent_lens = [len(re.findall(r"[A-Za-z]+", s)) for s in body_sents_ge6]
@@ -474,11 +533,17 @@ def _extract_features_and_evidence(raw_text):
 
     part_examples = []
     neg_examples = []
+    rule3_examples = []
+    claude_examples = []
     for s in body_sents:
         if len(part_examples) < 2 and PROSE_PARTICIPLE_TAIL_RE.search(s):
             part_examples.append(_clip_snippet(s))
         if len(neg_examples) < 2 and PROSE_NEG_PAR_RE.search(s):
             neg_examples.append(_clip_snippet(s))
+        if len(rule3_examples) < 2 and RULE_OF_THREE_RE.search(s):
+            rule3_examples.append(_clip_snippet(s))
+        if len(claude_examples) < 2 and CLAUDE_STYLE_RE.search(s):
+            claude_examples.append(_clip_snippet(s))
 
     promo_examples = []
     for s in narr_sents:
@@ -486,24 +551,35 @@ def _extract_features_and_evidence(raw_text):
             promo_examples.append(_clip_snippet(s))
 
     feats = {
+        "prose_colon_k": prose_colon_k,
+        "adj_jaccard_low_ratio": adj_jaccard_low_ratio,
         "jump": jump,
         "inv_ent": inv_ent,
         "ta": ta,
         "vague": vague,
         "undef": undef,
+        "rule_of_three_k": rule_of_three_k,
         "body_part_tail_k": body_part_tail_k,
         "body_neg_par_k": body_neg_par_k,
+        "claude_style_k": claude_style_k,
         "body_buzz_k": body_buzz_k,
         "empty_promo_k": empty_promo_k,
         "sent_len_uniformity": sent_len_uniformity,
+        "tech_aside_k": tech_aside_k,
     }
     evidence = {}
     if bare_shell_examples:
         evidence["bare_anaphora_or_shell"] = bare_shell_examples
     if ungrounded_examples:
         evidence["ungrounded_def_np"] = ungrounded_examples
+    if prose_colon_examples:
+        evidence["prose_colon"] = prose_colon_examples
     if part_examples:
         evidence["participle_tail"] = part_examples
+    if rule3_examples:
+        evidence["rule_of_three"] = rule3_examples
+    if claude_examples:
+        evidence["claude_style"] = claude_examples
     if neg_examples:
         evidence["neg_parallelism"] = neg_examples
     if promo_examples:
@@ -753,28 +829,28 @@ def _build_advice(dom_key, drivers):
     needed = [dom_key]
     if over_p90 & {"vague", "undef"} and "ungrounded_draft" not in needed:
         needed.append("ungrounded_draft")
-    if over_p90 & {"body_part_tail_k", "body_buzz_k", "empty_promo_k", "sent_len_uniformity"} and "fluent_polish" not in needed:
+    if over_p90 & {"prose_colon_k", "body_part_tail_k", "rule_of_three_k", "claude_style_k", "body_buzz_k", "empty_promo_k"} and "fluent_polish" not in needed:
         needed.append("fluent_polish")
-    if over_p90 & {"jump", "body_neg_par_k", "inv_ent"} and "choppy_slop" not in needed:
+    if over_p90 & {"jump", "adj_jaccard_low_ratio", "body_neg_par_k"} and "choppy_slop" not in needed:
         needed.append("choppy_slop")
     return [advice_map[k] for k in needed[:3]]
 
 
 def analyze_narrative_discourse(raw_text, model=None):
-    """运行可解释 NDLD v0.3 三体制叙事检测，返回概率、分级、基线百分位与原文定位证据."""
+    """运行可解释 NDLD v0.5 Bounded-LLR Bayes 三体制叙事检测，返回概率、分级与原文定位证据."""
     if not raw_text:
-        return {"skipped": True, "skip_reason": "empty_text", "model_version": "ndld-v0.3e"}
+        return {"skipped": True, "skip_reason": "empty_text", "model_version": "ndld-v0.5"}
 
     cjk_cnt = len(re.findall(r"[\u4e00-\u9fff]", raw_text[:4000]))
     if cjk_cnt > 120:
-        return {"skipped": True, "skip_reason": "non_english_primary", "model_version": "ndld-v0.3e"}
+        return {"skipped": True, "skip_reason": "non_english_primary", "model_version": "ndld-v0.5"}
 
     total_alpha = len(re.findall(r"[A-Za-z]+", raw_text))
     if total_alpha < 300:
         return {
             "skipped": True,
             "skip_reason": f"insufficient_text({total_alpha}w<300)",
-            "model_version": "ndld-v0.3e",
+            "model_version": "ndld-v0.5",
         }
 
     feats, evidence, narr_words, narr_sents = _extract_features_and_evidence(raw_text)
@@ -782,41 +858,38 @@ def analyze_narrative_discourse(raw_text, model=None):
         return {
             "skipped": True,
             "skip_reason": f"insufficient_narrative({narr_words}w,{narr_sents}s)",
-            "model_version": "ndld-v0.3e",
+            "model_version": "ndld-v0.5",
         }
 
     if model is None:
         model = load_model()
 
-    # Regime 1 & 2: NB + L2 LogReg 几何交叉印证
-    nb_cfg = model["nb"]
-    lo_c, hi_c = nb_cfg["llr_clip"]
-    s1 = 0.0
-    s2 = 0.0
+    # Bounded-LLR Bayes 联合后验（单特征截断 [-tau_neg, +tau_pos]，免疫单维 outlier）
+    bayes_cfg = model["bayes"]
+    tau_pos = bayes_cfg["tau_pos"]
+    tau_neg = bayes_cfg["tau_neg"]
+    alpha = bayes_cfg["alpha"]
+    feature_llrs = {}
+    z_total = 0.0
     for f in model["feats"]:
-        xv = math.log1p(max(0.0, feats[f]))
-        bw = nb_cfg["bandwidths"][f]
-        d0 = _kde_density(xv, nb_cfg["log1p_samples"]["neg"][f], bw)
-        d1 = _kde_density(xv, nb_cfg["log1p_samples"]["iclr"][f], bw)
-        d2 = _kde_density(xv, nb_cfg["log1p_samples"]["aisci"][f], bw)
-        s1 += max(lo_c, min(hi_c, math.log(d1 / d0)))
-        s2 += max(lo_c, min(hi_c, math.log(d2 / d0)))
+        x = feats[f]
+        bw = bayes_cfg["bandwidths"][f]
+        neg_pts = [(v, 1.0 / len(bayes_cfg["neg_samples"][f])) for v in bayes_cfg["neg_samples"][f]]
+        p_h = _weighted_kde_density(x, neg_pts, bw)
+        p_a = _weighted_kde_density(x, bayes_cfg["pos_samples"][f], bw)
+        llr = max(-tau_neg, min(tau_pos, math.log(p_a / p_h)))
+        feature_llrs[f] = round(llr, 4)
+        z_total += llr
 
-    logit_p0 = math.log(nb_cfg["prior"] / (1.0 - nb_cfg["prior"]))
-    tau = nb_cfg["tau"]
-    p1_nb = _sigmoid(logit_p0 + s1 / tau)
-    p2_nb = _sigmoid(logit_p0 + s2 / tau)
-
-    def _lr_pred(sub):
-        z = sub["bias"]
-        for j, f in enumerate(model["feats"]):
-            z += sub["weights"][j] * (feats[f] - sub["means"][j]) / sub["stds"][j]
-        return _sigmoid(z)
-
-    p1_lr = _lr_pred(model["logreg"]["lr1"])
-    p2_lr = _lr_pred(model["logreg"]["lr2"])
-    p1 = math.sqrt(max(0.0, p1_nb * p1_lr))
-    p2 = math.sqrt(max(0.0, p2_nb * p2_lr))
+    p_bayes = _sigmoid(alpha * z_total)
+    pos_c = sum(max(0.0, feature_llrs.get(f, 0.0)) for f in ("jump", "adj_jaccard_low_ratio", "body_neg_par_k"))
+    pos_f = sum(max(0.0, feature_llrs.get(f, 0.0)) for f in ("prose_colon_k", "body_part_tail_k", "rule_of_three_k", "claude_style_k", "ta"))
+    if pos_c + pos_f > 0.0:
+        p1 = p_bayes * (pos_c / (pos_c + pos_f))
+        p2 = p_bayes * (pos_f / (pos_c + pos_f))
+    else:
+        p1 = 0.5 * p_bayes
+        p2 = 0.5 * p_bayes
 
     # Regime 3: 零底噪单侧指代悬空通道
     r3_cfg = model["r3"]
@@ -830,7 +903,7 @@ def analyze_narrative_discourse(raw_text, model=None):
         raw_sig = _sigmoid(r3_cfg["slope"] * (z_tot - r3_cfg["c3"]))
         p3 = max(0.0, min(1.0, (raw_sig - r3_cfg["floor"]) / (1.0 - r3_cfg["floor"])))
 
-    risk_prob = round(1.0 - (1.0 - p1) * (1.0 - p2) * (1.0 - p3), 4)
+    risk_prob = round(1.0 - (1.0 - p_bayes) * (1.0 - p3), 4)
     th = model["thresholds"]
     if risk_prob >= th["high"]:
         risk_tier = "HIGH"
@@ -846,7 +919,7 @@ def analyze_narrative_discourse(raw_text, model=None):
     }
     dom_key = max(regimes, key=lambda k: regimes[k])
 
-    # Top drivers（优先展示真正超出人类 P90 的维度；不足 3 条再按分位补足）
+    # Top drivers（按正向 LLR + 超人类 P90 排序，确保高驱动因素排在前面）
     drivers = []
     href = model["human_ref"]
     for f, (lbl_zh, desc_zh, _) in FEATURE_META.items():
@@ -863,9 +936,10 @@ def analyze_narrative_discourse(raw_text, model=None):
             "human_p90": ref["p90"],
             "human_percentile": pct,
             "ratio_to_p90": ratio_p90,
+            "llr": feature_llrs.get(f, 0.0),
         })
     drivers.sort(
-        key=lambda d: (d["value"] > d["human_p90"], d["value"] > d["human_p50"], d["human_percentile"], d["ratio_to_p90"]),
+        key=lambda d: (d["llr"] > 0.3, d["value"] > d["human_p90"], d["llr"], d["human_percentile"], d["ratio_to_p90"]),
         reverse=True,
     )
     over_p90 = [d for d in drivers if d["value"] > d["human_p90"]]
@@ -896,6 +970,7 @@ def analyze_narrative_discourse(raw_text, model=None):
                 filtered_evidence[ev_k] = evidence[ev_k]
 
     hygiene = check_writing_hygiene(raw_text)
+    ta_ref = href.get("tech_aside_k") or {}
     return {
         "skipped": False,
         "model_version": model["version"],
@@ -911,6 +986,12 @@ def analyze_narrative_discourse(raw_text, model=None):
             "prob": regimes[dom_key],
         },
         "features": feats,
+        "feature_llrs": feature_llrs,
+        "human_protective": {
+            "tech_aside_k": feats.get("tech_aside_k", 0.0),
+            "human_p50": ta_ref.get("p50", 0.72),
+            "is_high_human_aside": feats.get("tech_aside_k", 0.0) >= ta_ref.get("p50", 0.72),
+        },
         "top_drivers": top_drivers,
         "evidence_snippets": filtered_evidence,
         "actionable_advice": _build_advice(dom_key, drivers),

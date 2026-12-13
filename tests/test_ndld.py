@@ -131,9 +131,10 @@ FLUENT_POLISH_TEXT = (
 class NdldExplainableTest(unittest.TestCase):
     def test_model_loads_cleanly(self):
         m = ndld.load_model()
-        self.assertEqual(m["version"], "ndld-v0.4")
-        self.assertEqual(len(m["feats"]), 9)
-        self.assertAlmostEqual(m["thresholds"]["high"], 0.8445, places=4)
+        self.assertEqual(m["version"], "ndld-v0.5")
+        self.assertEqual(len(m["feats"]), 8)
+        self.assertAlmostEqual(m["thresholds"]["review"], 0.3382, places=4)
+        self.assertAlmostEqual(m["thresholds"]["high"], 0.72, places=4)
 
     def test_short_and_non_english_skipped(self):
         self.assertTrue(ndld.analyze_narrative_discourse("Too short text.")["skipped"])
@@ -146,7 +147,17 @@ class NdldExplainableTest(unittest.TestCase):
         res = ndld.analyze_narrative_discourse(HUMAN_TEXT)
         self.assertFalse(res["skipped"])
         self.assertEqual(res["risk_tier"], "LOW")
-        self.assertLess(res["risk_prob"], 0.3092)
+        self.assertLess(res["risk_prob"], 0.3382)
+
+    def test_bounded_llr_resists_single_feature_outlier(self):
+        # 在正常人类长文中注入极端高频三连并列短语，验证单特征似然比封顶不会单独拉成 HIGH
+        outlier_txt = HUMAN_TEXT + "\n" + " ".join(
+            ["The compliance audit inspects licenses, permissions, and obligations across models, datasets, and codebases."] * 12
+        )
+        res = ndld.analyze_narrative_discourse(outlier_txt)
+        self.assertFalse(res["skipped"])
+        self.assertNotEqual(res["risk_tier"], "HIGH")
+        self.assertLessEqual(res["feature_llrs"]["rule_of_three_k"], 1.4001)
 
     def test_ungrounded_draft_triggers_p3_and_snippets(self):
         txt = UNGROUNDED_DRAFT_TEXT + "\n" + (" ".join(["The system records metrics across repositories."] * 35))
