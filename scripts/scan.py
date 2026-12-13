@@ -443,6 +443,10 @@ def score_paper(probe_res, cite_res=None, paper_type="auto"):
     ps = tm.get("prose_slop") or {}
     ps_sigs = ps.get("signals") or []
     prose_slop_warning = False
+    prose_warning_label = ""
+    nd_active = False
+    nd_tier = None
+    nd_prob = None
     lang_signals_missing = tp_cnt == 0 and stop is None and long_w is None and not ps_sigs
 
     if has_parse_err:
@@ -482,7 +486,7 @@ def score_paper(probe_res, cite_res=None, paper_type="auto"):
             d5 -= 3
             reasons5.append(f"长词占比偏高(long10={long_w:.3f})")
 
-        # 现代 LLM 学术润色腔（Prose Slop）检测与扣分（单项扣分汇总上限 15 分）
+        # 现代 LLM 学术润色腔（Prose Slop）与 NDLD v0.3 协同计分（去除分号/冒号噪声，合并上限 15 分）
         ps_pen = 0
         ps_notes = []
         if "ai_buzzwords_high" in ps_sigs:
@@ -496,19 +500,29 @@ def score_paper(probe_res, cite_res=None, paper_type="auto"):
         if "neg_parallelism_high" in ps_sigs:
             ps_pen += 3
             ps_notes.append(f"否定对偶模板偏高({ps.get('neg_parallelism_per_1k')}/1k)")
-        if "mid_colon_or_semi_high" in ps_sigs:
-            ps_pen += 2
-            ps_notes.append(f"句中冒号/分号拼接偏高(colon={ps.get('mid_colon_per_1k')}/1k, semi={ps.get('semicolon_per_1k')}/1k)")
         if "hyphen_stacking_high" in ps_sigs:
             ps_pen += 4
             ps_notes.append(f"连字符前置定语堆叠({ps.get('hyphen_compound_per_1k')}/1k)")
 
-        if ps_pen > 0:
-            ps_pen = min(15, ps_pen)
-            d5 -= ps_pen
+        nd = tm.get("narrative_ndld") or {}
+        nd_active = isinstance(nd, dict) and bool(nd) and not nd.get("skipped")
+        nd_tier = nd.get("risk_tier", "LOW") if nd_active else None
+        nd_prob = float(nd.get("risk_prob", 0.0) or 0.0) if nd_active else None
+
+        nd_pen = 0
+        if nd_active:
+            if nd_tier == "HIGH":
+                nd_pen = round(10 + 5 * min(1.0, max(0.0, (nd_prob - 0.80) / 0.20)))
+            elif nd_tier == "REVIEW":
+                nd_pen = 3 if nd_prob >= 0.50 else 1
+
+        combined_slop_pen = min(15, max(nd_pen, ps_pen)) if nd_active else min(15, ps_pen)
+        if combined_slop_pen > 0:
+            d5 -= combined_slop_pen
             reasons5.extend(ps_notes)
         if len(ps_sigs) >= 3:
             prose_slop_warning = True
+            prose_warning_label = "正文存在明显 LLM 润色腔，建议去 AI 味精修"
             ex_list = ", ".join(ps.get("ai_buzzwords_examples") or [])
             action_items.append(
                 f"[行文润色腔] 命中多项 LLM 学术润色腔指标({', '.join(ps_sigs)}；热词样例: {ex_list or 'none'}；"
@@ -516,10 +530,38 @@ def score_paper(probe_res, cite_res=None, paper_type="auto"):
                 f"建议对正文逐句去 AI 味精修（拆解分词结果尾与套话词），实证数据本身不受影响。"
             )
 
+        if nd_active and nd_tier == "HIGH":
+            prose_slop_warning = True
+            dom_obj = nd.get("dominant_regime") or {}
+            dom_key = dom_obj.get("key", "")
+            dom_lbl = dom_obj.get("label_zh", "-")
+            if dom_key == "ungrounded_draft":
+                prose_warning_label = "正文存在严重悬空指代与概念未落地问题"
+            elif dom_key == "choppy_slop":
+                prose_warning_label = "正文存在明显叙事断层与否定对偶模板化问题"
+            else:
+                prose_warning_label = "正文存在明显 LLM 润色腔，建议去 AI 味精修"
+            top_drvs = ", ".join(
+                f"{d.get('label_zh', d['feature'])}={d['value']}(P{d['human_percentile']}, P90={d['human_p90']})"
+                for d in (nd.get("top_drivers") or [])[:2]
+            )
+            reasons5.append(f"NDLD叙事分析 HIGH(p={nd_prob:.2f}, {dom_lbl}; {top_drvs})")
+            adv = (nd.get("actionable_advice") or ["核对摘要与引言逻辑衔接及指代规范"])[0]
+            first_ev = ""
+            for k_ev, snips in (nd.get("evidence_snippets") or {}).items():
+                if snips:
+                    first_ev = f"；例句[{k_ev}]: {snips[0]}"
+                    break
+            action_items.append(f"[叙事逻辑与指代] NDLD HIGH(p={nd_prob:.2f}, {dom_lbl})：{adv}{first_ev}（仅作写作精修提示，实证真实性另见他维）")
+        elif nd_active and nd_tier == "REVIEW":
+            dom_lbl = (nd.get("dominant_regime") or {}).get("label_zh", "-")
+            reasons5.append(f"NDLD叙事复核提示 REVIEW(p={nd_prob:.2f}, {dom_lbl})")
+
         d5 = max(0, d5)
         d5_ev = "；".join(reasons5) if reasons5 else "未命中 PPS 洗稿词库与现代 LLM 润色腔阈值，措辞自然"
         d5_status = "PASS" if d5 >= 19 else ("WATCH" if d5 >= 12 else "ALERT")
 
+    nd_metric_str = f", ndld={nd_tier}({nd_prob:.2f})" if nd_active else ""
     dims.append({
         "key": "linguistic_originality",
         "name": "语言自然度与原创措辞",
@@ -528,7 +570,7 @@ def score_paper(probe_res, cite_res=None, paper_type="auto"):
         "metrics": (
             f"tortured={tp_cnt}, ai_w={ps.get('ai_buzzwords_per_1k', '-')}/1k, "
             f"part={ps.get('participle_tail_per_1k', '-')}/1k, neg={ps.get('neg_parallelism_per_1k', '-')}/1k, "
-            f"hyph={ps.get('hyphen_compound_per_1k', '-')}/1k, stop={stop if stop is not None else '-'}"
+            f"hyph={ps.get('hyphen_compound_per_1k', '-')}/1k, stop={stop if stop is not None else '-'}{nd_metric_str}"
         ),
         "evidence": d5_ev,
         "status": d5_status,
@@ -664,6 +706,7 @@ def score_paper(probe_res, cite_res=None, paper_type="auto"):
         "prose_max": prose_max,
         "prose_pct": round(prose_score * 100 / prose_max) if prose_max else None,
         "prose_slop_warning": prose_slop_warning,
+        "prose_warning_label": prose_warning_label,
     }
 
     # 四查正向反证汇总
@@ -684,6 +727,9 @@ def score_paper(probe_res, cite_res=None, paper_type="auto"):
         ),
     }
 
+    nd_raw = tm.get("narrative_ndld") or {}
+    nd_out = nd_raw if (isinstance(nd_raw, dict) and nd_raw and not nd_raw.get("skipped") and not has_parse_err) else None
+
     return {
         "file": probe_res.get("path", ""),
         "filename": os.path.basename(probe_res.get("path", "")),
@@ -698,6 +744,7 @@ def score_paper(probe_res, cite_res=None, paper_type="auto"):
         "risk_level": risk_level,
         "security_gate": security_gate,
         "dual_track": dual_track,
+        "narrative_ndld": nd_out,
         "dimensions": dims,
         "red_flags": red_flags,
         "four_checks": four_checks,
@@ -795,10 +842,11 @@ def render_markdown(report_bundle):
             else "**N/A**"
         )
         track_note = ""
+        warn_lbl = dt.get("prose_warning_label") or "正文存在明显 LLM 润色腔"
         if dt.get("prose_slop_warning") and (dt.get("empirical_pct") or 0) >= 75:
-            track_note = "（**`PROSE_SLOP_WARNING`**：实证基础稳健，但正文存在明显 LLM 润色腔，建议去 AI 味精修）"
+            track_note = f"（**`PROSE_SLOP_WARNING`**：实证基础稳健，但{warn_lbl}）"
         elif dt.get("prose_slop_warning"):
-            track_note = "（**`PROSE_SLOP_WARNING`**：正文存在明显 LLM 润色腔）"
+            track_note = f"（**`PROSE_SLOP_WARNING`**：{warn_lbl}）"
 
         lines.extend([
             f"### {i}. {title_str}",
@@ -813,6 +861,60 @@ def render_markdown(report_bundle):
             sc_str = "N/A" if d["score"] is None else f"{d['score']}/{d['max_score']}"
             lines.append(f"| {d['name']} | {sc_str} | `{d['metrics']}` | {d['evidence']} |")
         lines.append("")
+
+        nd = p.get("narrative_ndld")
+        if nd and nd.get("risk_tier") in ("HIGH", "REVIEW"):
+            regs = nd.get("regimes") or {}
+            dom = nd.get("dominant_regime") or {}
+            lines.extend([
+                f"**叙事逻辑与语言自然度可解释分析（`{nd.get('risk_tier')}` · 风险概率 `p={nd.get('risk_prob')}`）**",
+                f"- 主导写作体制：**{dom.get('label_zh', '-')}**（断层批产 `{regs.get('choppy_slop', 0):.3f}` · 光滑润色 `{regs.get('fluent_polish', 0):.3f}` · 悬空指代 `{regs.get('ungrounded_draft', 0):.3f}`）",
+                "",
+                "| 异常驱动维度 | 实测值 | 人类 CS P50 | 人类 CS P90 | 人类基线百分位 |",
+                "| :--- | :---: | :---: | :---: | :---: |",
+            ])
+            for drv in (nd.get("top_drivers") or [])[:4]:
+                lines.append(
+                    f"| {drv.get('label_zh', drv['feature'])} (`{drv['feature']}`) | `{drv['value']}` | `{drv['human_p50']}` | `{drv['human_p90']}` | `P{drv['human_percentile']}` |"
+                )
+            lines.append("")
+            ev = nd.get("evidence_snippets") or {}
+            ev_lines = []
+            for k_ev, snips in ev.items():
+                for snip in snips[:2]:
+                    ev_lines.append(f"  - `{k_ev}`：{snip}")
+                    if len(ev_lines) >= 4:
+                        break
+                if len(ev_lines) >= 4:
+                    break
+            if ev_lines:
+                lines.append("- 原文定位证据片段：")
+                lines.extend(ev_lines)
+            for adv in (nd.get("actionable_advice") or [])[:2]:
+                lines.append(f"- 改进建议：{adv}")
+            lines.append("")
+
+        hyg = (nd or {}).get("acronym_hygiene") if isinstance(nd, dict) else None
+        meta_f = (nd or {}).get("metadiscourse_fillers") if isinstance(nd, dict) else None
+        has_acr = bool(hyg and hyg.get("redefined_in_body"))
+        has_meta = bool(meta_f and meta_f.get("flagged"))
+        if has_acr or has_meta:
+            lines.append("**写作规范自查（Writing Hygiene · 不扣分）**")
+            if has_acr:
+                for item in (hyg.get("redefined_in_body") or [])[:4]:
+                    tag = "强提示·疑似分节重复定义" if item.get("severity") == "high" else "轻提示"
+                    ex_str = " / ".join(item.get("snippets") or [])
+                    lines.append(
+                        f"- 缩略词正文重复定义 `{item['acronym']}` [{tag}]（纯正文内共 `Full (ACR)` 括注 {item['count']} 次：{ex_str}）"
+                    )
+            if has_meta:
+                lines.append(
+                    f"- 冗余元话语/导读口水句偏高（`{meta_f['per_1k']}/1k`，共 {meta_f['count']} 处，人类 P90=`{meta_f['human_p90']}`）："
+                )
+                for sn in (meta_f.get("snippets") or [])[:4]:
+                    lines.append(f"  - {sn}")
+            lines.append("> 注：以上排版、缩略词与导读啰嗦提示仅作写作规范自查参考，不计入 AI 风险扣分。")
+            lines.append("")
 
         lines.append("**Red Flags（红旗熔断项）**")
         if p["red_flags"]:

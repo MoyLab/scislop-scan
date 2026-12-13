@@ -10,6 +10,7 @@
 本脚本只采集硬信号计数与分级线索, 结合组合指纹原则与正文复核使用, 不替代人工判断。
 """
 import decimal
+import importlib.util
 import json
 import math
 import os
@@ -18,6 +19,23 @@ import subprocess
 import sys
 from collections import Counter
 from datetime import datetime
+
+_NDLD_MOD = None
+_NDLD_LOAD_TRIED = False
+
+
+def _get_ndld_mod():
+    """延迟加载同目录 ndld.py（缺失时优雅降级返回 None）."""
+    global _NDLD_MOD, _NDLD_LOAD_TRIED
+    if not _NDLD_LOAD_TRIED:
+        _NDLD_LOAD_TRIED = True
+        nd_path = os.path.join(os.path.dirname(os.path.abspath(__file__)), "ndld.py")
+        if os.path.exists(nd_path):
+            spec = importlib.util.spec_from_file_location("ndld", nd_path)
+            mod = importlib.util.module_from_spec(spec)
+            spec.loader.exec_module(mod)
+            _NDLD_MOD = mod
+    return _NDLD_MOD
 
 STOPWORDS = {
     "a", "about", "above", "after", "again", "against", "all", "also", "am", "an", "and",
@@ -941,6 +959,12 @@ def text_metrics(text, is_pdf_text=True):
     m["tortured_phrases"] = scan_tortured_phrases(text)
     m["prose_slop"] = scan_prose_slop(text)
     m["stat_consistency"] = check_stat_consistency(text)
+    ndld_mod = _get_ndld_mod()
+    if ndld_mod is not None:
+        try:
+            m["narrative_ndld"] = ndld_mod.analyze_narrative_discourse(text)
+        except Exception as exc:
+            m["narrative_ndld"] = {"skipped": True, "skip_reason": f"ndld_error:{exc}"}
     return m
 
 
@@ -992,6 +1016,9 @@ def quick_flags(p):
             and ss.get("macro_redundancy", 0.0) >= 0.35
         ):
             flags.append("high_macro_redundancy")
+        nd = tm.get("narrative_ndld") or {}
+        if not nd.get("skipped") and nd.get("risk_tier") == "HIGH":
+            flags.append("narrative_ndld_high")
     return flags
 
 
@@ -1083,6 +1110,20 @@ def print_summary(out):
                 f"(ai_w={ps.get('ai_buzzwords_per_1k')}/1k {ps.get('ai_buzzwords_examples')[:4]}, "
                 f"part={ps.get('participle_tail_per_1k')}/1k, neg={ps.get('neg_parallelism_per_1k')}/1k)"
             )
+        nd = tm.get("narrative_ndld") or {}
+        if not nd.get("skipped") and nd.get("risk_tier") in ("HIGH", "REVIEW"):
+            dom = nd.get("dominant_regime") or {}
+            drvs = ", ".join(
+                f"{d['feature']}={d['value']}(P{d['human_percentile']},P90={d['human_p90']})"
+                for d in (nd.get("top_drivers") or [])[:2]
+            )
+            print(
+                f"        [NDLD:{nd.get('risk_tier')}] prob={nd.get('risk_prob')} "
+                f"regime={dom.get('label_zh', '-')} ({dom.get('prob', '-')}) | {drvs}"
+            )
+            for k_ev, snips in list((nd.get("evidence_snippets") or {}).items())[:1]:
+                if snips:
+                    print(f"          └─ [{k_ev}] {snips[0]}")
         if st.get("inconsistent", 0) > 0:
             print(f"        [STAT_INCON] {st['inconsistencies'][:2]}")
     cc = out.get("cross_paper")
