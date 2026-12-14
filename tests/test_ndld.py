@@ -1,4 +1,4 @@
-"""NDLD v0.3 可解释叙事逻辑链模块及 slop-probe / scan 集成单元测试（纯标准库）.
+"""NDLD v0.6 可解释叙事逻辑链模块及 slop-probe / scan 集成单元测试（纯标准库）.
 
     python3 -m unittest discover -s tests -v
 """
@@ -131,10 +131,11 @@ FLUENT_POLISH_TEXT = (
 class NdldExplainableTest(unittest.TestCase):
     def test_model_loads_cleanly(self):
         m = ndld.load_model()
-        self.assertEqual(m["version"], "ndld-v0.5")
-        self.assertEqual(len(m["feats"]), 8)
-        self.assertAlmostEqual(m["thresholds"]["review"], 0.3382, places=4)
-        self.assertAlmostEqual(m["thresholds"]["high"], 0.72, places=4)
+        self.assertEqual(m["version"], "ndld-v0.6")
+        self.assertEqual(len(m["feats"]), 10)
+        self.assertIn("feature_bounds", m["bayes"])
+        self.assertAlmostEqual(m["thresholds"]["review"], 0.2921, places=4)
+        self.assertAlmostEqual(m["thresholds"]["high"], 0.70, places=4)
 
     def test_short_and_non_english_skipped(self):
         self.assertTrue(ndld.analyze_narrative_discourse("Too short text.")["skipped"])
@@ -147,7 +148,7 @@ class NdldExplainableTest(unittest.TestCase):
         res = ndld.analyze_narrative_discourse(HUMAN_TEXT)
         self.assertFalse(res["skipped"])
         self.assertEqual(res["risk_tier"], "LOW")
-        self.assertLess(res["risk_prob"], 0.3382)
+        self.assertLess(res["risk_prob"], 0.2921)
 
     def test_bounded_llr_resists_single_feature_outlier(self):
         # 在正常人类长文中注入极端高频三连并列短语，验证单特征似然比封顶不会单独拉成 HIGH
@@ -329,6 +330,37 @@ class NdldExplainableTest(unittest.TestCase):
         })
         self.assertIn("冗余元话语/导读口水句偏高", md)
         self.assertIn("We refer to this parser as", md)
+
+
+    def test_claude_style_strict_denoises_common_academic_words(self):
+        common_txt = HUMAN_TEXT + "\n" + " ".join(
+            ["We systematically evaluate a comprehensive paradigm and notably leverage existing protocols."] * 10
+        )
+        res_common = ndld.analyze_narrative_discourse(common_txt)
+        self.assertEqual(res_common["features"]["claude_style_strict_k"], 0.0)
+        self.assertGreater(res_common["features"]["claude_style_k"], 5.0)
+
+        slop_txt = HUMAN_TEXT + "\n" + " ".join(
+            ["We delve into the intricate tapestry of multifaceted interplay with nuanced holistic rigor."] * 6
+        )
+        res_slop = ndld.analyze_narrative_discourse(slop_txt)
+        self.assertGreater(res_slop["features"]["claude_style_strict_k"], 5.0)
+
+    def test_human_protective_signals_and_asymmetric_bounds(self):
+        res = ndld.analyze_narrative_discourse(HUMAN_TEXT)
+        hp = res["human_protective"]
+        self.assertIn("tech_aside_k", hp)
+        self.assertIn("sent_len_iqr", hp)
+        self.assertIn("first_person_k", hp)
+        self.assertGreater(hp["first_person_k"], 0.0)
+        driver_feats = {d["feature"] for d in res["top_drivers"]}
+        self.assertFalse(driver_feats & {"tech_aside_k", "sent_len_iqr", "first_person_k"})
+
+        llrs = res["feature_llrs"]
+        self.assertLessEqual(llrs.get("tech_aside_k", 0.0), 0.5001)
+        self.assertLessEqual(llrs.get("first_person_k", 0.0), 0.5001)
+        self.assertLessEqual(llrs.get("body_part_tail_k", 0.0), 1.0501)
+        self.assertLessEqual(llrs.get("prose_colon_k", 0.0), 1.1501)
 
 
 if __name__ == "__main__":

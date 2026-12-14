@@ -97,13 +97,13 @@ python3 scripts/scan.py paper.pdf --no-cite
 
 | 评估维度 | 满分 | 所属轨道 | 核心实测指标 |
 | :--- | :---: | :---: | :--- |
-| **1. 语言自然度与原创措辞** | **25** | 行文轨 (40) | PPS 机器改写短语、**NDLD v0.5（Bounded-LLR Bayes 联合叙事逻辑检测）**、`prose_slop`、停用词比 |
+| **1. 语言自然度与原创措辞** | **25** | 行文轨 (40) | PPS 机器改写短语、**NDLD v0.6（非对称 Bounded-LLR Bayes 叙事检测）**、`prose_slop`、停用词比 |
 | **2. 实验与图件完备度** | **20** | 实证轨 (60) | 独立 Figure 数、位图数、定性图关键词、`±` 方差与随机种子声明 |
 | **3. 统计与数值自洽性** | **20** | 实证轨 (60) | $t / F / \chi^2 / r / d_z$ 参数检验重算、受限 GRIM 粒度核验 |
 | **4. 文献真实性与规范性** | **20** | 实证轨 (60) | OpenAlex / Crossref / arXiv 核验（`VERIFIED`, `YM`, `UNV`, `RET`, `NON_PAPER`, `LOOKUP_FAILED`） |
 | **5. 结构连贯与非冗余性** | **15** | 行文轨 (40) | 跨节 4-gram 复读率、内指互引密度、孤岛章节比、块状引用孤立比 |
 
-- **NDLD v0.5 核心原理（叙事逻辑与语言自然度可解释引擎）**：从 822 篇多源 CS 论文中筛选 8 维格式无偏特征（如长从句散文冒号 `prose_colon_k`、已与 `Risk 1:`/`RQ1:` 等短标签解耦、相邻话题断层 `adj_jaccard_low_ratio`、语义跳变 `jump`、分词尾句、否定对偶、三连并列等），采用 **Bounded-LLR Bayes** 对每维对数似然比封顶（$\tau = \pm 1.4$）防止单特征 Outlier 误杀，叠加零底噪悬空指代安全网（`ungrounded_draft`）与零扣分 **Writing Hygiene**（纯正文缩略词反复 `Full (ACR)` 定义、导读元话语口水句及 `tech_aside_k` 人类保护反证）。详见 [NDLD v0.5 原理与 Benchmark v3 评测报告](./docs/benchmark-and-methodology.md)。
+- **NDLD v0.6 核心原理（可解释叙事逻辑与语言自然度引擎）**：从 1,284 篇跨会议 CS 论文中筛选 **7 维去漂移风险特征**（已与 `Risk 1:`/`RQ1:` 短标题解耦的 `prose_colon_k`、叙事断层 `jump`、三连并列 `rule_of_three_k`、逗号分词尾 `body_part_tail_k`、否定对偶 `body_neg_par_k`、去噪高特异润色词 `claude_style_strict_k`、模板开篇 `ta`）与 **3 维人类写作保护反证**（`tech_aside_k`、`sent_len_iqr`、`first_person_k`），采用**非对称 Bounded-LLR Bayes** 防止单维 Outlier 绑架并压低现代顶会误报，叠加零底噪悬空指代安全网与零扣分 **Writing Hygiene**。全部指标含义与公式解读见 [开发者指南与指标原理手册](./docs/developer-guide.md)。
 
 *Grade 映射：`A (90–100 · CLEAR)` · `B (75–89)` · `C (60–74 · WATCH)` · `D (40–59 · ALERT)` · `F (0–39 · CRITICAL ALERT)`。详细评分细则见 [评分量表](./references/scoring-rubric.md)。*
 
@@ -111,17 +111,19 @@ python3 scripts/scan.py paper.pdf --no-cite
 
 ## 4. 评测结果一览
 
-### 4.1 CS Benchmark v3 盲测表现（822 篇多源论文 · NDLD v0.5）
+### 4.1 CS Benchmark v4 交叉验证与横向对比（1,284 篇跨会议 CS 论文）
 
-在严格与训练集零重叠的 **246 篇冻结盲测集**（57 篇 2023 年前零污染纯人类 CS 论文 vs 189 篇涵盖 6 种异构 AI 来源论文，完整 750 篇公开来源清单见 [benchmark_v3_public_manifest.csv](./docs/benchmark_v3_public_manifest.csv)）上直接测试生产代码 `scripts/ndld.py`：
+基于覆盖 **ICLR (2020–2027)、NeurIPS、CoRL、ICML、COLM、EMNLP、TMLR** 及多种 AI 科研生成器的 **CS Benchmark v4**（严格不把外部黑盒检测器标签当真值；1,212 篇公开溯源清单见 [benchmark_v4_public_manifest.csv](./docs/benchmark_v4_public_manifest.csv)）：
 
-| 评测指标 / 分组 | NDLD v0.4 | **NDLD v0.5** | 说明（数据来源见评测文档） |
-| :--- | :---: | :---: | :--- |
-| **Blind Test ROC-AUC** | 0.8782 | **0.9882** | 57 人类 vs 189 六源 AI 盲测总区分度 |
-| **零污染人类误报率 (`FPR@HIGH`)** | **0.0%** (0/57) | **0.0%** (0/57) | 高危警报零误杀（其中一作人类 7 篇 `REV+` 与 `HIGH` 均为 **0/7**） |
-| **零污染人类误报率 (`FPR@REV`)** | 19.3% (11/57) | **10.5%** (6/57) | 严格按 `train_neg P95` 校准预警门槛 |
-| **6 源正样本 `Macro-TPR@REV`** | 83.3% | **97.5%** | `FARS` **100%** (72/72) · `Agents4Science CS` **97.8%** (87/89) · `AI-Scientist/AgentLab` **100%** (12/12) |
-| **最难野生退稿 (`ICLR 2027` 明确 AI)** | 25.0% (4/16) | **87.5%** (14/16) | `nielsr/iclr-2027-reviews` 审稿人实锤 AI/虚构引用之退稿原生 PDF |
+| 评测切片 / 对照 | NDLD v0.5 | **NDLD v0.6** | Pangram v4.1 *(云端商业参照)* | 说明与细节 |
+| :--- | :---: | :---: | :---: | :--- |
+| **5-Fold 独立真值 CV `ROC-AUC`** (`n=672`) | 0.9889 | **0.9913** | — | 零污染人类 vs 已知 AI / 审稿显式指控（`TPR@FPR<=5% = 96.6%`） |
+| **Benchmark v4 盲测 `ROC-AUC`** (`132/211`) | 0.9802 | **0.9867** *(Full)*<br>**0.9893** *(Indep)* | **1.0000** | 本地标准库毫秒级离线推理，近乎追平闭源神经 SOTA |
+| **零污染人类 `FPR@HIGH`** | **0.0%** | **0.0%** (0/132) | **0.0%** | 高危警报零误杀；`FPR@REV = 6.1%`（v0.5 为 `11.4%`） |
+| **现代顶会 Accept (150 篇) `FPR@REV`** | **50.7%** | **25.3%** | *(商业参照)* | **现代录用论文误报率腰斩**（EMNLP23 `16.7%` · ICML25 `23.3%` · TMLR `20.0%`） |
+| **审稿人痛点 `T2 写作崩塌 vs Modern Accept`** | 0.4964 | **0.5904** | — | 重新对齐人类审稿人对真实写作崩塌的区分能力 |
+
+> 完整的 5-Fold 消融、9 域留一来源 LOSO 泛化及 Pangram v4.1 互补性分析，请参阅 [NDLD v0.6 评测方法论与横向对比报告](./docs/benchmark-and-methodology.md)。
 
 ### 4.2 5 类典型稿件端到端全维实测对比
 
@@ -141,8 +143,9 @@ python3 scripts/scan.py paper.pdf --no-cite
 
 | 文档 | 内容说明 |
 | :--- | :--- |
-| [docs/benchmark-and-methodology.md](./docs/benchmark-and-methodology.md) | **NDLD v0.5 Bounded-LLR Bayes 检测原理**与 822 篇 Benchmark v3 完整评测得分 |
-| [docs/benchmark_v3_public_manifest.csv](./docs/benchmark_v3_public_manifest.csv) | 750 篇公开评测论文溯源清单（含来源数据集、链接与标签依据，已脱敏不含私有归档） |
+| [docs/developer-guide.md](./docs/developer-guide.md) | **开发者与指标原理指南**：架构设计、全指标（如 `body_part_tail_k`/`tech_aside_k`）通俗解释、Bayes 引擎与迭代指南 |
+| [docs/benchmark-and-methodology.md](./docs/benchmark-and-methodology.md) | **NDLD v0.6 方法论**、1,284 篇 Benchmark v4 双层交叉验证及与 Pangram 横向对比报告 |
+| [docs/benchmark_v4_public_manifest.csv](./docs/benchmark_v4_public_manifest.csv) | 1,212 篇公开评测论文溯源清单（含来源数据集、链接与标签依据，已脱敏不含私有归档） |
 | [docs/guide-and-faq.md](./docs/guide-and-faq.md) | 单脚本底层 CLI、OpenAlex API Key 池、`get-paper` 联动、防误杀 FAQ、开发与单测 |
 | [references/scoring-rubric.md](./references/scoring-rubric.md) | 五维 100 分制扣分细则、覆盖率地板、Red Flags 硬熔断与豁免规则 |
 | [references/indicator-guide.md](./references/indicator-guide.md) | 底层探针指标原理与四查防误杀校准指南 |
@@ -158,17 +161,18 @@ scislop-scan/
 ├── scripts/
 │   ├── scan.py                          # 统一探测、门禁+五维评分与报告生成
 │   ├── slop-probe.py                    # 工程/结构/统计/注入定量探针
-│   ├── ndld.py                          # NDLD v0.5 Bounded-LLR Bayes 叙事检测 & Writing Hygiene
-│   ├── ndld_model_v05.json              # 基于 Benchmark v3 训练集固化的 KDE 参数
+│   ├── ndld.py                          # NDLD v0.6 非对称 Bounded-LLR Bayes 叙事检测 & Writing Hygiene
+│   ├── ndld_model_v06.json              # 基于 Benchmark v4 独立训练集固化的 KDE 参数
 │   ├── citation-audit.py                # 纯 Python 文献核验（OpenAlex/Crossref/arXiv）
 │   └── tortured_phrases.json            # 75 条高置信机器同义词改写库
 ├── references/                          # 评分标准、报告模板与指标指引
 ├── docs/
-│   ├── benchmark-and-methodology.md     # NDLD v0.5 原理与 Benchmark v3 评测报告
-│   ├── benchmark_v3_public_manifest.csv # 750 篇公开评测论文溯源清单
+│   ├── developer-guide.md               # 开发者指南、指标原理与二次开发说明
+│   ├── benchmark-and-methodology.md     # NDLD v0.6 原理、Benchmark v4 交叉验证与 Pangram 对比
+│   ├── benchmark_v4_public_manifest.csv # 1,212 篇公开评测论文溯源清单
 │   └── guide-and-faq.md                 # 进阶指南与防误杀 FAQ
 ├── assets/logo.svg                      # Swiss Ink Logo
-├── tests/                               # 标准库回归单元测试（27 项）
+├── tests/                               # 标准库回归单元测试（29 项）
 ├── install.sh                           # 全局软链安装脚本
 ├── README.md / README_EN.md
 └── LICENSE                              # MulanPSL-2.0

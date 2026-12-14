@@ -1,101 +1,120 @@
-# NDLD v0.5 检测原理与 CS Benchmark v3 评测报告
+# NDLD v0.6 检测原理、CS Benchmark v4 交叉验证与 Pangram 横向对比报告
 
-> 本页说明 `scislop-scan` 中 **NDLD v0.5（Narrative Discourse & Logical-Chain Detector）** 的核心算法原理、**CS Benchmark v3（822 篇 CS 论文，涵盖 6 类不同来源 AI 样本与 4 类零污染人类对照）** 的数据构成规范，以及完整的冻结盲测得分。
+> 本页系统记录 `scislop-scan` 语言叙事引擎 **NDLD v0.6（Narrative Discourse & Logical-Chain Detector）** 的升级方法论、**1,284 篇跨会议 CS Benchmark v4** 的数据清洗与构建规范、**严格防泄漏双层交叉验证结果**，以及与商用神经检测器 **Pangram v4.1** 在同基准上的横向对照分析。
 >
-> - **公开论文溯源清单**：[benchmark_v3_public_manifest.csv](./benchmark_v3_public_manifest.csv)（包含全部 750 条公开来源记录的 ID / 来源数据集 / 原文链接 / 标签依据；不含原始 PDF 文件及本地未公开评审归档）
+> - **公开论文溯源清单**：[benchmark_v4_public_manifest.csv](./benchmark_v4_public_manifest.csv)（含全部 1,212 条公开来源记录的 `split / label / group / source_dataset / origin_id / title / venue / year / source_url / label_basis`；不含原始 PDF、本地未公开评审归档或学生未发表草稿）
+> - **全部指标含义与二次开发上手**：请参阅 [开发者指南与指标原理手册](./developer-guide.md)
 
 ---
 
-## 1. NDLD v0.5 核心检测原理
+## 1. 从 v0.5 到 v0.6：为什么要做这次跨会议升级？
 
-传统的词表/连字符规则容易误杀正常润色或受制于单一 AI workflow 的模板癖好；而普通线性分类器（如不截断的 Logistic Regression）在遇到某个领域正常的极端高维特征时（例如软件工程/开源合规论文大量使用三元组枚举），容易被单一维度 Outlier 绑架造成高误报。
+在基于 822 篇论文构建的 `Benchmark v3` 上，NDLD v0.5 曾取得 `Test ROC-AUC = 0.9882`、零污染人类 `FPR@HIGH = 0.0%` 的优秀成绩。然而当我们把对比面扩大到 **2023–2026 年各大顶会（ICML 2025、COLM 2024–2025、EMNLP 2023、ICLR 2025–2026、TMLR）真实录用论文** 时，暴露出了两个典型痛点：
 
-**NDLD v0.5** 采用 **8 维格式无偏特征 + Bounded-LLR Bayes（单特征证据封顶的联合贝叶斯后验）+ 无监督悬空指代安全网**：
+1. **部分高频学术词存在严重的“年代漂移”**：旧版词表 `claude_style_k` 包含了 `comprehensive`、`systematically`、`paradigm`、`notably`、`leverage` 等词汇。2023 年后即便纯人类学者也在频繁使用这类词，使其在现代录用论文上的中位数翻倍（漂移 `+1.00 IQR`），而在审稿人明确指认为 AI 生成的投稿中反而并不突出。连同易漂移的 `body_part_tail_k` 和 `adj_jaccard_low_ratio`，直接把 `NDLD v0.5` 在 150 篇现代顶会录用论文上的 `REVIEW` 预警率推高到了 **50.7%**。
+2. **缺乏人类学术写作“护身符”入模**：`tech_aside_k`（括号内技术旁注如 `(e.g., ...)` / `(see Sec. 3)`）、`sent_len_iqr`（长短句错落幅度）与 `first_person_k`（`we/our/ours` 主体叙述密度）在跨年代人类论文中高度稳定，而在 AI 生成或写作崩塌稿件中显著坍缩，但此前仅作展示，未参与联合贝叶斯推理。
 
-### 1.1 八维跨源无偏核心特征
+针对这两个问题，我们在扩充后的 **CS Benchmark v4（1,284 篇）** 上完成了严格防泄漏的双层交叉验证与微调，冻结导出 **NDLD v0.6**（生产配置代号 `T2_M5_alpha048`）：
 
-通过训练集内部 `PDF` vs 纯文本 `body_txt` 的格式一致性审计（`FormatAUC < 0.78`）及 5 个异构 AI 来源的交叉验证，筛选出 8 维具备跨框架泛化能力且不受双栏/纯文本排版干扰的核心特征：
-
-| 特征键 | 中文含义 | 提取口径与区分依据 |
-| :--- | :--- | :--- |
-| `prose_colon_k` | 散文句中冒号揭示 | 长从句（≥4 词）后接冒号展开阐释（≥3 词）的密度（/1k 词）；**已与 `Risk 1:`/`RQ1:` 等短编号结构标题解耦**，消除工程类论文排版偏置（`FormatAUC=0.449`，5 源 `Macro-AUC=0.861`） |
-| `adj_jaccard_low_ratio` | 相邻句话题断层率 | 叙事段相邻两句实词 Jaccard 重叠 `< 0.08` 的比例（5 源 `Macro-AUC=0.849`） |
-| `jump` | 叙事语义断层率 | 相邻句既无实词重叠（`< 0.06`）又无显式连接词/回指词的比例（在 ICLR 2027 野生 AI 上单特征 `AUC=0.932`） |
-| `rule_of_three_k` | 三连并列修辞密度 | `A, B, and C` 对称三元组短语密度（/1k 词，5 源 `Macro-AUC=0.838`） |
-| `body_part_tail_k` | 逗号分词结果尾 | 正文 `, making / , ensuring / , highlighting ...` 句尾分词结构密度（/1k 词，跨自动化科研框架最稳特征之一） |
-| `body_neg_par_k` | 否定对偶模板 | 正文 `not only...but / rather than / instead of` 密度（/1k 词） |
-| `claude_style_k` | LLM 学术高频词密度 | 正文 `operationalize / principled / nuanced / interplay / leverage...` 等高频学术词密度（/1k 词） |
-| `ta` | 模板开篇占比 | `Time / Author / System-Verb` 机械句首开篇占比 |
-
-> **零扣分辅助自查与人类正向反证**：
-> - `Writing Hygiene`（不扣分）：纯正文（严格剥离 References / 图表注 / Abstract 后）同一缩写 `Full Name (ACR)` 反复定义 ≥3 次（轻提示）或 ≥4 次（强提示，人类仅 1.3%、自动化科研框架可达 18.2%）；以及冗余导读元话语口水句密度（`meta_filler/1k`，人类 `P90=0.272`）。
-> - `human_protective.tech_aside_k`：句中括号技术限定/举例密度（`(e.g., ...)`, `(i.e., ...)`, `(see Sec./Fig.)`），在人类论文中显著高于 AI（反向 `Macro-AUC=0.753`），报告中提供用于防误杀校准参考。
-
-### 1.2 Bounded-LLR Bayes 联合概率与防过拟合机制
-
-1. **分组均衡加权 KDE**：训练集中 5 个不同 AI 来源按组均等赋权（防止样本数较多的单一代写框架淹没多样化的野生投稿），分别用 Gaussian KDE 估计人类分布 $p(x_j \mid H)$ 与 AI 分布 $p(x_j \mid A)$。
-2. **单特征证据封顶（Bounded Log-Likelihood Ratio）**：对每维特征的对数似然比做对称截断：
-   $$\tilde{\ell}_j(x_j) = \operatorname{clip}\!\left(\log\frac{p(x_j \mid A)}{p(x_j \mid H)},\; -\tau,\; +\tau\right), \quad \tau = 1.4$$
-   任意单个特征即使出现极端 Outlier，最多也只能贡献 $+1.4$ 的对数似然比；只有当多个独立维度形成交叉印证时，联合后验概率 $p_{\text{bayes}} = \sigma\!\left(\alpha \sum_{j=1}^{8} \tilde{\ell}_j(x_j)\right)$（$\alpha = 0.35$）才会跨过预警阈值。
-3. **P3 无监督悬空指代安全网**：针对尚无大模型润色词、但存在严重悬空裸指代（`This shows / these issues`）与未定义定冠词概念（`the proposed ...`）的初稿，保留基于训练集 `P90` 单侧尾部超额的零底噪通道 $p_3$（所有人类训练样本 $p_3 = 0$），与主后验做 Noisy-OR 融合：
-   $$P_{\text{NDLD}} = 1 - (1 - p_{\text{bayes}})(1 - p_3)$$
-4. **严格分位数阈值校准**：仅在零污染人类训练集上校准阈值：`REVIEW = P95 (0.3382)`、`HIGH = 0.7200`（实测零污染人类盲测 `HIGH` 误报率 `0.0%`）。
+- **10 维去漂移跨会议特征**：风险维度精简保留 `prose_colon_k`、`jump`（剔除与之共线且高漂移的 `adj_jaccard_low_ratio`）、`rule_of_three_k`、`body_part_tail_k`、`body_neg_par_k`、去噪后的 `claude_style_strict_k`、`ta`；新增纳入 3 维人类保护维度 `tech_aside_k`、`sent_len_iqr`、`first_person_k`。
+- **分特征非对称 LLR 截断 + 双向斜率拉伸（$\alpha = 0.48$）**：压低高漂移风险特征的上限（如 `body_part_tail_k <= +1.05`、`prose_colon_k <= +1.15`），允许保护特征提供高达 `-1.5` 的负向安全缓冲但严格限制正向推高（`<= +0.5 / +0.6`），再通过 $\alpha=0.48$ 拉开人类与高危 AI 的概率分界。
 
 ---
 
-## 2. CS Benchmark v3（822 篇）数据来源与划分
+## 2. CS Benchmark v4（1,284 篇）构成与数据纯净度原则
 
-为解决单一 AI workflow 样式趋同导致的过拟合问题，Benchmark v3 严格区分 **2023 年前零污染纯人类文献** 与 **6 种异构 AI 生成体制**，且训练集（279 篇）与冻结盲测集（246 篇）保持标题与 ID 零重叠：
+为避免单一 AI 框架或单一会议导致的过拟合，Benchmark v4 从 v3 的 822 篇扩充至 **1,284 篇**（Train `159 neg / 213 pos` · Test `132 neg / 211 pos` · Aux `569`），覆盖 ICLR (2020–2027)、NeurIPS (2021–2022)、CoRL (2021–2022)、ICML (2025)、COLM (2024–2025)、EMNLP (2023)、TMLR 以及多种端到端自动化科研生成器。
 
-| Split | 分组名称 | 篇数 | 数据来源 | 标签依据与说明 |
-| :--- | :--- | ---: | :--- | :--- |
-| **`train`** (279) | `Gold_HighCite_CS` / `Gold_Extra_Train` | 22 | `arXiv` 经典高引 CS 论文 | Pre-ChatGPT 经典基线（`label=0`） |
-| | `SciSlopBench_Human_Pre2023_Train` | 39 | `yerim0210/Scientific_Slop` (`human_v1_year <= 2022`) | ChatGPT 前同行评议录用论文（`label=0`） |
-| | `Human_Pre2024_Train` | 23 | 本地匿名化 Pre-2024 评审归档（未公开原稿） | ChatGPT 前人工撰写投稿（`label=0`） |
-| | `AI_Scientist_CS` / `AI_Slop_ICLR` | 19 | SakanaAI `AI-Scientist` + 公开 ICLR Slop | 端到端 AI 生成 / 公开撤稿（`label=1`） |
-| | `ICLR2027_Explicit_AI_Train` | 16 | `nielsr/iclr-2027-reviews` + OpenAlex/arXiv PDF | 审稿人明确指控 AI 撰写或虚构引用之低分/撤稿（已逐篇人工核验片段，剔除研究 AI 检测主题误匹配，`label=1`） |
-| | `SciSlopBench_FARS_Train` / `A4S_CS_Train` | 160 | `yerim0210/Scientific_Slop` (`FARS` 71 + `Agents4Science` CS 89) | FARS 端到端生成 & Agents4Science 2025 CS 投稿（`label=1`） |
-| **`test`** (246) | `Gold_Extra_Test` | 14 | `arXiv` 经典高引 CS 论文（2017–2022） | 盲测零污染人类基线（`label=0`） |
-| 严格盲测 | `SciSlopBench_Human_Pre2023_Test` | 26 | `yerim0210/Scientific_Slop` (`human_v1_year <= 2022`) | 盲测零污染人类对照（`label=0`） |
-| | `Author_FirstAuthor_Human` | 7 | 作者亲笔一作已发表人类 CS 论文（本地归档） | 含安全/软件工程/联邦学习（`label=0`） |
-| | `Human_Pre2024_Test` | 10 | 本地匿名化 Pre-2024 评审归档（未公开原稿） | 盲测人类投稿（`label=0`） |
-| | `AI_Scientist_shi3z` / `v2_ICLR25` / `AgentLab` | 12 | `shi3z` / SakanaAI v2 / `AgentLaboratory` | 多架构端到端 AI 科研框架 OOD（`label=1`） |
-| | `ICLR2027_Explicit_AI_Test` | 16 | `nielsr/iclr-2027-reviews` + OpenAlex/arXiv PDF | 盲测野生 ICLR 2027 AI/Slop 退稿（`label=1`） |
-| | `SciSlopBench_FARS_Test` / `A4S_CS_Test` | 161 | `yerim0210/Scientific_Slop` (`FARS` 72 + `Agents4Science` CS 89) | 盲测多源 AI 论文（`label=1`） |
-| **`aux`** (297) | `SciSlopBench_Modern_Anchor_2023plus` | 250 | `yerim0210/Scientific_Slop` (`year >= 2023` 或无年份) | 现代录用论文观察集（可能含 LLM 润色，不充当零污染基线） |
-| 辅助观察 | `ICLR2027_LowScore_WritingCollapse` | 15 | `nielsr/iclr-2027-reviews` (≥3 审稿人吐槽读不懂/术语未解释 + ≥2 个 `rating<=2`) | 高危写作崩溃观察池（未明说 AI，独立观测触发率） |
-| | `Modern_CS_2024_2027` / `AI_Assisted_Annotated` / `SkCC` | 32 | 本地现代 CS 归档与导师标注学生初稿（未公开） | 教学与边界案例回归验证 |
+### 2.1 一条不可妥协的真值红线：绝不把 Pangram 当作训练真值
 
-> 完整 750 篇公开来源清单（`split / label / group / source_dataset / origin_id / title / venue / year / source_url / label_basis`）见 [benchmark_v3_public_manifest.csv](./benchmark_v3_public_manifest.csv)。出于版权与盲审保密要求，仓库不分发原始 PDF 正文文件，也不包含任何本地评审归档、学生未公开初稿或个人目录路径。
+外部神经检测器（如 Pangram）可以作为**研发期的盲区参照与数据清洗线索**，但**绝不能将其标签直接充当 Ground Truth**：
+- **纯人类训练/测试负样本（291 篇）**：全部源自 **2023 年前发表/投稿的零污染论文**（arXiv 经典高引、ICLR 2020–2022、NeurIPS 2021–2022、CoRL 2021–2022、SciSlopBench Pre-2023 等）以及已发表人类一作论文，**不靠黑盒模型筛选现代论文当训练集负样本**。
+- **独立真值主集（Pangram-Free Main Benchmark, `n=672`）**：正样本仅纳入**已知端到端 AI 生成器**（FARS、Agents4Science CS、SakanaAI AI-Scientist v1/v2、AgentLaboratory）与**人类审稿人显式指控 AI 撰写/假引用的退稿**（ICLR 2026/2027 Explicit AI、AI_Slop_ICLR）。其余经过外部检测器辅助分流的 ICLR 2025/2026/2027 写作崩塌样本仅用于 `v4 Full Blind Test` 扩展观测，不混入独立真值交叉验证结论中。
+
+### 2.2 数据来源概览（1,212 篇公开清单见 `benchmark_v4_public_manifest.csv`）
+
+| 分区 / 角色 | 典型来源与会议覆盖 | 篇数 | 入库依据说明 |
+| :--- | :--- | ---: | :--- |
+| **Zero-Pollution Human (`label=0`)** | `arXiv` 经典高引、`SciSlopBench` Pre-2023、`Samarth0710/reviewarena` (`ICLR 2020–2022`, `NeurIPS 2021–2022`, `CoRL 2021–2022`)、人类一作/Pre-2024 归档 | 291 | ChatGPT 发布（2022.11）前的纯人工学术文献与已发表人类一作基线 |
+| **AutoGen & Explicit AI (`label=1`)** | `FARS` (143)、`Agents4Science CS` (175)、`AI-Scientist` / `AgentLab` (21)、`AI_Slop_ICLR` (9)、`ICLR 2027` 显式指控退稿 (`nielsr/iclr-2027-reviews`, 30)、`ICLR 2026` 显式指控 (`davidheineman/iclr-2026`, 4) | 382 | 已知端到端 AI 生成，或审稿人明确指认 AI 撰写 / 虚构文献之低分退稿 |
+| **Multi-Venue Verified AI (`label=1`)** | `davidheineman/iclr-2026`、`UKPLab/ProReviewer-Dataset` (ICLR 2025/2026)、`demfier/reviewertoo-iclr2025`、`ICLR 2027` 低分写作崩塌集 | 45 | 审稿人反馈低分且写作严重崩塌，并经交叉核验确认的高风险正样本（50/50 划分进 v4 Train/Test，不进 Pangram-Free 主训练集） |
+| **Modern Accept & Auxiliary (`aux`)** | `reviewarena` 五大顶会录用抽样（`ICML 2025`, `COLM`, `EMNLP 2023`, `ICLR 2025–2026`, `TMLR` 各 30）、`SciSlopBench` 现代锚点 (250)、低分纯人类压测 `HardNeg_HumanLowScore` (55) 等 | 566 | 仅用于**外部压力测试**（衡量现代正常人类误报率与对审稿人真实痛点的区分度），永不进入训练集 |
+
+*(注：另有少量本地非公开归档样本用于内部回归，全部 1,212 篇公开学术数据集来源记录已在 `benchmark_v4_public_manifest.csv` 中完整披露；`v3` 冻结测试集样本 0 篇泄漏至 `v4` 训练集。)*
 
 ---
 
-## 3. 盲测评测得分对比（NDLD v0.4 vs NDLD v0.5）
+## 3. 严格防泄漏交叉验证与审稿人导向压测（NDLD v0.6 vs v0.5）
 
-在完全冻结的 **246 篇盲测集（`57` 零污染人类 vs `189` 六源 AI）** 上直接运行生产代码 `scripts/ndld.py`：
+在每一个交叉验证折（Fold）内，**全部 KDE 带宽、样本分布、分组权重、R3 统计量与工作点阈值均严格只在当前折训练集上重新拟合**，绝不窥探验证折或现代顶会压测集。
 
-### 3.1 总体指标跃升
+### 3.1 协议 A：5-Fold 分层交叉验证（独立真值主集 `n=672`）与消融实验
 
-| 模型版本 | `Test ROC-AUC` | `TPR@REVIEW` | `TPR@HIGH` | `Macro-TPR@REV` | **`Worst-Group TPR`** | 人类 `FPR@REV` | **人类 `FPR@HIGH`** | 一作 7 篇误报 |
-| :--- | :---: | :---: | :---: | :---: | :---: | :---: | :---: | :---: |
-| NDLD v0.4 | 0.8782 | 82.0% | 27.5% | 83.3% | 25.0% | 19.3% (11/57) | **0.0%** (0/57) | `1/7 REV · 0/7 HIGH` |
-| **NDLD v0.5** | **0.9882** | **97.9%** | **62.4%** | **97.5%** | **87.5%** | **10.5%** (6/57) | **0.0%** (0/57) | **`0/7 REV · 0/7 HIGH`** |
+| 模型配置 | 5-Fold `ROC-AUC` | `TPR@FPR<=5%` | `FPR@REV` | `FPR@HIGH` | `TPR@REV` | `TPR@HIGH` | 改进内容与作用 |
+| :--- | :---: | :---: | :---: | :---: | :---: | :---: | :--- |
+| `M0_v05_frozen`（旧生产版） | 0.9889±0.0077 | 94.5% | 10.0% | 0.0% | 97.9% | 64.8% | v0.5 原参数直接评测 |
+| `M1_v05_retrain`（仅加数据） | 0.9918±0.0054 | 94.2% | 5.1% | 0.0% | 95.5% | 62.7% | v0.5 原 8 维特征在 v4 重训 |
+| `M2_v05_clean_claude` | 0.9886±0.0045 | 93.4% | 5.5% | 0.0% | 94.0% | 57.0% | 仅将 `claude_style_k` 替换为去噪词表 |
+| `M3_plus_protective` | 0.9920±0.0057 | 96.3% | 5.8% | 0.0% | 97.6% | 53.3% | + `tech_aside_k` / `sent_len_iqr` / `first_person_k` |
+| `T0_M5_base`（$\alpha=0.32$） | 0.9913±0.0088 | **96.6%** | **3.4%** | 0.0% | 96.1% | 37.5% | 剔除高漂移 `adj_jaccard_low_ratio` 并校准至 P97 |
+| **`NDLD v0.6`**（`T2_M5_alpha048`） | **0.9913±0.0088** | **96.6%** | **3.4%** | **0.0%** | **96.1%** | **57.8%** | **最终上线配置**：双向斜率 $\alpha=0.48$ 拉回高置信召回 |
 
-### 3.2 分来源盲测明细（NDLD v0.5 实测）
+> **敏感性检验**：即便将被清洗至 `aux` 的 5 篇争议低分样本全部放回真值全集（`n=677`），同一套 5-Fold 对比结论保持一致（`M1` 同 FPR 下召回 `93.3%` vs `M5` 家族 `96.4%`）。
 
-| 盲测分组 | 篇数 | 中位概率 `med_p` | `REVIEW+` 命中率 | `HIGH` 命中率 |
-| :--- | ---: | :---: | :---: | :---: |
-| **AI 正样本：`AI_Scientist_shi3z`** | 8 | 0.582 | **100.0%** (8/8) | 25.0% |
-| **AI 正样本：`AI_Scientist_v2_ICLR25`** | 3 | 0.770 | **100.0%** (3/3) | 66.7% |
-| **AI 正样本：`AgentLab_Paper`** | 1 | 0.524 | **100.0%** (1/1) | — |
-| **AI 正样本：`SciSlopBench_FARS_Test`** | 72 | 0.807 | **100.0%** (72/72) | 63.9% |
-| **AI 正样本：`SciSlopBench_A4S_CS_Test`** | 89 | 0.801 | **97.8%** (87/89) | 71.9% |
-| **AI 正样本：`ICLR2027_Explicit_AI_Test`** | 16 | 0.629 | **87.5%** (14/16) | 25.0% |
-| **零污染人类：`Author_FirstAuthor_Human`** | 7 | 0.208 | **0.0%** (0/7 误报) | **0.0%** (0/7) |
-| **零污染人类：`Human_Pre2024_Test`** | 10 | 0.142 | **0.0%** (0/10 误报) | **0.0%** (0/10) |
-| **零污染人类：`Gold_Extra_Test`** | 14 | 0.222 | **7.1%** (1/14 误报) | **0.0%** (0/14) |
-| **零污染人类：`SciSlopBench_Human_Pre2023_Test`** | 26 | 0.260 | 19.2% (5/26 误报) | **0.0%** (0/26) |
-| **辅助观察：`ICLR2027_LowScore_WritingCollapse`** | 15 | 0.613 | **80.0%** (12/15 预警) | 13.3% |
-| **辅助观察：`AI_Assisted_Annotated`**（学生标注初稿） | 4 | 0.741 | **100.0%** (4/4 预警) | 75.0% |
+### 3.2 协议 B：Leave-One-Source / Venue-Out（LOSO 跨会议留出泛化）
 
-> **说明**：NDLD 检测输出仅用于维度 1（语言自然度与原创措辞）及可读性/指代自查，**与实验完备度、统计自洽性和文献真实性严格分离**；实证扎实的论文即便触发高概率语言预警，系统也会明确提示“仅行文待去 AI 味 / 补逻辑衔接”，不会混淆为学术不端认定。
+把整组完全未见过的会议或 AI 生成框架留出作测试，检验外推能力（括号内为留出篇数）：
+
+| 留出未见来源域 (`n_held`) | `NDLD v0.5`（旧生产版） | `NDLD v0.6`（`T2_M5_alpha048`） | 关键变化 |
+| :--- | :---: | :---: | :--- |
+| `NEG::ReviewArena_NeurIPS_Pre2023` (50) | `AUC=0.992 / FPR=6.0%` | **`AUC=0.998 / FPR=0.0%`** | 未见 NeurIPS 历史人类**零误报** |
+| `NEG::ReviewArena_ICLR_Pre2023` (50) | `AUC=0.989 / FPR=12.0%` | **`AUC=0.993 / FPR=6.0%`** | 未见 ICLR 历史人类误报减半 |
+| `NEG::ReviewArena_CoRL_Pre2023` (50) | `AUC=0.977 / FPR=18.0%` | **`AUC=0.988 / FPR=8.0%`** | 未见机器人会议 CoRL 误报大降 10% |
+| `NEG::Author_FirstAuthor` (7) | `AUC=0.994 / FPR=0.0%` | **`AUC=0.989 / FPR=0.0%`** | 保持 0/7 零误报 |
+| `POS::ICLR2026_AI_Explicit` (3) | `AUC=1.000 / TPR=100% / H=66.7%` | **`AUC=1.000 / TPR=100% / H=66.7%`** | 未见 ICLR 2026 野生退稿稳定命中 |
+| `POS::AI_Scientist_All` (20) | `AUC=0.938 / TPR=85.0%` | **`AUC=0.969 / TPR=80.0%`** | 在最像人类排版的 AI-Scientist 上 AUC +0.031 |
+| `POS::FARS_All` (143) | `AUC=0.997 / TPR=100.0%` | **`AUC=0.998 / TPR=97.9%`** | 保持极高跨架构检出率 |
+
+### 3.3 协议 C：现代顶会录用论文误报压测 & 审稿人真实反馈对齐
+
+真正体现 `NDLD v0.6` 工程价值的，是不经任何外部检测器筛选、直接在 **150 篇 2023–2026 五大顶会录用论文（`Modern Accept`）** 与 **审稿人吐槽“写作崩塌（Writing Collapse）”的拒稿/低分集（`T2`, n=158）** 上的外部压测：
+
+| 评测指标 | `NDLD v0.5` | `M1_v05_retrain` | **`NDLD v0.6`** | 说明 |
+| :--- | :---: | :---: | :---: | :--- |
+| **独立盲测集 `ROC-AUC`** (`132 neg / 190 pos`) | 0.9855 | 0.9881 | **0.9893** | 盲测区分度进一步提高（`FPR@HIGH = 0.0%`） |
+| **全量 v4 盲测 `ROC-AUC`** (`132 neg / 211 pos`) | 0.9802 | 0.9831 | **0.9867** | 跨 ICLR 2025/2026/2027 全量盲测稳步提升 |
+| **`Modern Accept` (150 篇) `FPR@REV`** | **50.7%** | 41.3% | **25.3%** | **现代顶会录用论文误报率整整腰斩**（threshold 甚至更严：`0.292` vs `0.338`） |
+| ↳ `EMNLP 2023` (30) / `TMLR` (30) | 43.3% / 43.3% | 36.7% / 33.3% | **16.7% / 20.0%** | — |
+| ↳ `ICML 2025` (30) / `ICLR 25-26` (30) / `COLM` (30) | 56.7% / 56.7% / 53.3% | 50.0% / 46.7% / 40.0% | **23.3% / 30.0% / 36.7%** | 注意部分现代录用论文自身确实含有局部 LLM 润色段落（见第 4 节分析） |
+| **审稿人痛点：`T2 Writing Collapse vs Modern Accept` AUC** | 0.4964 | 0.5167 | **0.5904** | v0.5 曾因时代漂移丧失区分力；v0.6 重新拉开近 +0.10 AUC |
+
+---
+
+## 4. 与商业闭源检测器 Pangram v4.1 的横向对比（Benchmark v4 同台实测）
+
+为回答“轻量纯本地白盒工具与当前 SOTA 闭源神经检测器相比究竟处在一个什么水平、两者各自适合什么场景”，我们在 **CS Benchmark v4（1,283 篇有效联合样本）** 上对 **Pangram API (`pangram-4.1`)** 跑了全量对照实验。
+
+> **再次声明**：Pangram 输出仅用于**横向基准参照**与**盲区分析**，从未用于训练 NDLD v0.6 的参数、带宽或阈值。
+
+### 4.1 盲测指标同台对照（Benchmark v4 Test Split，`132 neg / 211 pos`）
+
+| 检测器 | 运行方式与成本 | 可解释定位输出 | `Test ROC-AUC` | 人类 `FPR@低档` | 人类 `FPR@HIGH` | AI `TPR@低档` | AI `TPR@HIGH` |
+| :--- | :--- | :--- | :---: | :---: | :---: | :---: | :---: |
+| **NDLD v0.6** (`scripts/ndld.py`) | **纯本地离线 · 0 元 / 0 上传**<br>Python 标准库毫秒级 | **白盒全透明**：3 体制归因 + 10 维百分位 + 原文定位句 + 改写建议 | **0.9867** *(Full)*<br>**0.9893** *(Indep)* | 6.1% *(>=0.292)* | **0.0%** *(>=0.700)* | **94.8%** *(Full)*<br>**96.3%** *(Indep)* | **51.7%** *(Full)*<br>**53.7%** *(Indep)* |
+| **Pangram v4.1** (`ai + assisted`) | 云端商业 API（需付费 Key + 上传全文至第三方服务器） | **黑盒神经**：仅给出 Window 级 AI/Human/Humanizer 分类标签 | **1.0000** | **0.0%** *(>=0.30)* | **0.0%** *(>=0.70)* | **99.5%** | **83.4%** |
+
+### 4.2 我们在对比中观察到的三个重要现象
+
+1. **为什么 `Modern Accept` 的 Pangram 占比能帮我们看清“时代文风 vs 真实润色”？**
+   在 150 篇近年五大顶会录用论文上，Pangram 判定“全文纯人类（`< 0.05`）”的比例随年份依次递减：`EMNLP 2023` 为 **100.0%**，`ICML 2025` 为 **90.0%**，`COLM 2024–2025` 为 **76.7%**，`ICLR 2025–2026` 为 **76.7%**，`TMLR` 为 **73.3%**。这说明现代被接收顶会论文中本就有 **10%–27%** 客观使用了轻度 LLM 润色。在 `NDLD v0.6` 中，这类仅含少量润色且具扎实 `tech_aside_k` 的录用论文大概率落在 `LOW` 或轻微 `REVIEW`（100 篇 `EMNLP`/`ICML`/`TMLR` 上误报压到仅 16%–23%），不会错杀为 `HIGH`。
+2. **闭源 SOTA 与白盒工具各自的边界**：
+   - **Pangram 的绝对强项**是极高的语义细粒度识别精度（Test `AUC = 1.0000`，低档误报 `0.0%`，高置信召回 `83.4%`）以及反洗稿识别；但**代价**是需要把整篇稿件上传至外部云端、有持续 API 成本，且无法告诉作者/学生“究竟是逻辑断层、冒号套话还是指代未定义导致了报警”。
+   - **scislop-scan（NDLD v0.6）的定位**不是取代商业神经检测器，而是做**课题组日常预筛、盲审前自查与教学修改指导的纯本地开源基础设施**：在 **零外传隐私风险、零费用、1 秒出结果** 的前提下提供接近 SOTA 的筛选区分力（`AUC ≈ 0.99`），同时附带安全门禁、统计重算、参考文献真伪核验与可逐句修改的写作诊断。
+3. **两者天然适合互补（四象限工作流）**：
+   - 若组内学生草稿同时命中 **NDLD HIGH + 商业检测器高 AI**，说明不仅行文有 LLM 生成痕迹，且叙事逻辑/指代或实证也存在空洞，需按清单结构性重写；
+   - 若 **NDLD 低风险但第三方仅标出轻度润色**：结构与实证大概率扎实，仅需手工去除少量高概率润色片段；
+   - 若 **NDLD HIGH 但仅因个人写作习惯粗糙**：`scislop-scan` 提取出的悬空 `this`、未定义名词与重复 `Full (ACR)` 定义依然是极佳的可读性整改指南，不会冤枉成“代写”。
+
+---
+
+> **边界重申**：无论是本地 NDLD 得分还是外部检测指标，**都仅作写作质量与风险预筛信号，不构成任何学术不端定论**。最终判断请始终回归原文结合“四查正向反证”、统计重算与原始实验记录。

@@ -892,6 +892,13 @@ def render_markdown(report_bundle):
                 lines.extend(ev_lines)
             for adv in (nd.get("actionable_advice") or [])[:2]:
                 lines.append(f"- 改进建议：{adv}")
+            hp = nd.get("human_protective") or {}
+            if hp:
+                lines.append(
+                    f"- 人类写作保护反证（供防误杀参考）：`tech_aside_k={hp.get('tech_aside_k', 0):.2f}` (人类 P50={hp.get('human_p50', 0.65):.2f})"
+                    f" · `sent_len_iqr={hp.get('sent_len_iqr', 0):.1f}` (P50={hp.get('sent_len_iqr_p50', 15.0):.1f})"
+                    f" · `first_person_k={hp.get('first_person_k', 0):.2f}/1k` (P50={hp.get('first_person_p50', 18.2):.2f})"
+                )
             lines.append("")
 
         hyg = (nd or {}).get("acronym_hygiene") if isinstance(nd, dict) else None
