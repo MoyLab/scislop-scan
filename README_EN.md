@@ -10,7 +10,7 @@
 
 [![CI](https://github.com/MoyLab/scislop-scan/actions/workflows/ci.yml/badge.svg)](https://github.com/MoyLab/scislop-scan/actions/workflows/ci.yml)
 [![License: MulanPSL-2.0](https://img.shields.io/badge/License-MulanPSL--2.0-blue.svg)](./LICENSE)
-[![Release](https://img.shields.io/badge/Release-v1.3.0-blue.svg)](https://github.com/MoyLab/scislop-scan/releases)
+[![Release](https://img.shields.io/badge/Release-v2.0.0-blue.svg)](https://github.com/MoyLab/scislop-scan/releases)
 
 [Highlights](#highlights--scope) · [Quick Start](#30-second-quick-start) · [Sample Output](#sample-audit-output) · [How It Works](#how-it-works) · [Benchmarks](#benchmarks--comparison) · [Docs](#documentation-by-role)
 
@@ -35,7 +35,7 @@ When advising graduate students, pre-screening group-meeting drafts, or running 
 - 🛡️ **Pre-Scoring Security Gate (Independent of Total Score)**: Detects hidden white text, tiny prompts, off-page coordinates, zero-width steganography, non-OCR invisible layers, and PDF metadata injections. Any hit immediately triggers a high-risk security alert, with built-in exemptions for pure-black vector diagram labels and full-page scanned OCR layers.
 - ⚖️ **Strict Dual-Track Decoupling (Empirical 60 / Prose 40)**: A draft with solid experiments and heavy LLM grammar polishing keeps its empirical score high and receives a targeted style-revision notice—never conflating prose polishing with data fabrication.
 - 🧠 **Explainable Offline Narrative Discourse Engine (NDLD)**: Goes beyond buzzword counting with **7 drift-resistant narrative/rhetorical signals** paired with **3 human scholarly protective signals** (inline technical asides, sentence-length variation, and first-person agency) inside a truncated Bayesian scoring model, backed by a dangling-reference safety net (e.g., bare `"This shows..."`) and zero-penalty writing-hygiene checks (repeated in-body acronym definitions & filler phrasing).
-- 🧩 **Optional Deep Logic & Empirical Audit Modules (Skill / CLI)**: Beyond fast local statistics, decoupled read-only subagent pipelines audit the full argument chain—stripping prose polish into proposition blocks to catch sentence-level logical leaps, ungrounded critique targets, subtle scope shifts, tautological restatements, and ungrounded parallel lists, while cross-checking whether promised method components and symbols are actually grounded and whether abstract/intro claims align with experimental and ablation results (with built-in exemptions for PDF column/table extraction noise).
+- 🧩 **Optional Deep Logic & Empirical Audit Modules (Skill / CLI)**: Beyond fast local statistics, decoupled read-only subagent pipelines audit the full argument chain—stripping prose polish into proposition blocks to catch sentence-level logical leaps, ungrounded critique targets, subtle scope shifts, tautological restatements, and ungrounded parallel lists, while cross-checking whether promised method components and symbols are actually grounded and whether abstract/intro claims align with experimental and ablation results. Supports an optional `--pdf-backend mineru` extractor (token-free lightweight API + SHA-256 disk cache) for dense formulas/tables alongside built-in `.txt` column-interleave and symbol whitelist safeguards.
 - 🔢 **Statistical Recomputation & 3-Source Citation Verification**: Recomputes $t / F / \chi^2 / r / d_z$ test p-values and checks mean-decimal granularity (GRIM); verifies references concurrently via an **OpenAlex + Crossref + arXiv** cascade, isolating rate limits or timeouts as pending rather than penalizing them as fake references.
 - 🔒 **Zero-Dependency Standard Library Core · CLI + Agent Skill**: Runs with Python 3.9+ stdlib alone; works either as a batch CLI tool or as a conversational **Agent Skill** inside AI coding/research assistants.
 - 📋 **Four-Point Anti-False-Positive Checks**: Balances automated flags with statistical consistency, negative/null results, honest limitations, and reference activity checks to curb false alarms.
@@ -207,6 +207,17 @@ Tested with default settings (up to 25 citations checked per manuscript; Sample 
 | **Sample D**: High-risk AI slop control (6 pp.) | **45/100** (Alert) | Pass | 20/60 (33%) | 25/40 (62%) | Multi-layer anomalies across prose, missing figures, and sparse refs (1 fig / 0 bitmaps / 8 refs) |
 | **Sample E**: Paper with hidden 2.5pt white prompt (12 pp.) | **79/100** (Alert) | **Alert** | 37/40 (92%) | 26/40 (65%) | Triggers Security Gate alert (hidden prompt phrase + 2.5pt white text) |
 
+### 3. `v2.0.0` Deep Semantic Audit Highlights (vs. `v1.3.0`)
+
+To address the two toughest failure modes of surface statistical screening (`v1.3.0`) — **fluent yet structurally hollow drafts** and **false alarms on modern accepted papers** — we ran two blinded evaluations on `v2.0.0` using lightweight subagent passes:
+
+- **12-Paper Blind Holdout Evaluation (6 Writing-Collapse Rejections vs. 6 Modern Accepted Papers)**:
+  - Correctly cleared **3/3** modern accepted papers that `v1.3.0` (`NDLD`) flagged at high risk, lowering false positives across the 6 accepted controls from `50.0%` to **`0.0%`** (`100.0%` precision) via `.txt` column-interleave protection;
+  - Caught empirical contradictions and missing latency experiments on a stealth draft that scored `0.082` (`LOW`) under statistical screening alone.
+- **4-Paper Two-Column / Formula-Dense PDF A/B Test (Default Local vs. `--pdf-backend mineru` vs. `v1.3.0`)**:
+  - **Eliminated classic two-column false alarms (`2/2 -> 0/2`)**: MinerU restored clean section boundaries, inline LaTeX formulas (up to `123` formulas in one paper), and HTML `<table>` layouts, eliminating false alarms caused by local heading fallback;
+  - **Pierced `v1.3.0` blind spots**: On an AI-slop draft that received `78/100 (Grade B, 0 red flags)` under `v1.3.0`, `v2.0.0` pinpointed missing method subsections, dangling symbol definitions, empirical degradations against baselines, and absent ablations.
+
 ---
 
 ## Documentation by Role
@@ -236,7 +247,7 @@ scislop-scan/
 │   ├── ndld_model_v06.json              # Frozen KDE parameters trained on multi-venue CS split
 │   ├── citation-audit.py                # OpenAlex / Crossref / arXiv verification engine
 │   ├── tortured_phrases.json            # Curated PPS tortured-phrases dictionary
-│   └── modules/                         # Pluggable module contracts, full-paper partitioner & 3 deep audit modules (6 built-ins)
+│   └── modules/                         # Pluggable module contracts, full-paper partitioner, 3 deep modules & optional MinerU plugin (6 built-ins)
 ├── references/                          # Rubric, report template & indicator guide
 ├── docs/
 │   ├── developer-guide.md               # Engineering architecture & metric reference
@@ -245,7 +256,7 @@ scislop-scan/
 │   ├── benchmark_v4_public_manifest.csv # 1,212 public provenance records
 │   └── guide-and-faq.md                 # CLI guide, key pool & FAQ
 ├── assets/logo.svg                      # Swiss Ink Logo
-├── tests/                               # Standard-library unit test suite (45 tests)
+├── tests/                               # Standard-library unit test suite (49 tests)
 ├── install.sh                           # Global symlink installer
 ├── README.md / README_EN.md
 └── LICENSE                              # MulanPSL-2.0

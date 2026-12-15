@@ -1,6 +1,6 @@
 # `scislop-scan` 模块化架构与 `logic_ast` 语义微逻辑审计设计文档
 
-> **版本基线**：`scripts/modules/` 底座 `v0.1.0` · `logic_ast` 切片 `logic-slice-v0.1` / 逻辑 IR `logic-ir-v0.2` / 骨架 `logic-skeleton-v0.1` / Verifier `0.2.1` · `method_grounding` `method-slice-v0.1` / `0.1.0` · `claim_evidence` `claim-slice-v0.1` / `0.1.0`
+> **版本基线**：`scislop-scan` `v2.0.0` · `scripts/modules/` 底座 `v0.1.0` · `logic_ast` 切片 `logic-slice-v0.1` / 逻辑 IR `logic-ir-v0.2` / 骨架 `logic-skeleton-v0.1` / Verifier `0.2.1` · `method_grounding` `method-slice-v0.1` / `0.1.0` · `claim_evidence` `claim-slice-v0.1` / `0.1.0`
 > **适用对象**：希望理解模块划分原理、扩展新检测器或复盘跨章节深度语义审计演进路径的开发者与研究者。
 
 ---
