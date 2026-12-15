@@ -725,6 +725,56 @@ Smith, J. 2024. Fake Reference Should Not Appear.
         self.assertGreaterEqual(res_real.metrics["high_count"], 1)
         self.assertEqual(res_real.findings[0].rule_id, "NON_SEQUITUR")
 
+    def test_mineru_auto_trims_over_20_page_pdf_without_token(self):
+        with tempfile.TemporaryDirectory() as td:
+            td_p = pathlib.Path(td)
+            pdf_p = td_p / "long_paper.pdf"
+            cache_dir = td_p / "cache"
+            orig_bytes = b"%PDF-1.4\n%long-original-pdf-25-pages\n"
+            trimmed_bytes = b"%PDF-1.4\n%trimmed-main-body-11-pages\n"
+            pdf_p.write_bytes(orig_bytes)
+
+            uploaded = []
+
+            class _Resp:
+                def __init__(self, body: bytes):
+                    self._body = body
+
+                def read(self):
+                    return self._body
+
+                def __enter__(self):
+                    return self
+
+                def __exit__(self, *args):
+                    return False
+
+            def _fake_put(url, data, timeout=120):
+                uploaded.append(data)
+
+            def _fake_urlopen(req, timeout=60):
+                url = req.full_url
+                if url.endswith("/api/v1/agent/parse/file"):
+                    return _Resp(json.dumps({"code": 0, "data": {"task_id": "trim1", "file_url": "https://u.test/p"}}).encode())
+                if url.endswith("/api/v1/agent/parse/trim1"):
+                    return _Resp(json.dumps({"code": 0, "data": {"state": "done", "markdown_url": "https://cdn.test/m.md"}}).encode())
+                if url == "https://cdn.test/m.md":
+                    return _Resp(b"# Abstract\n\nTrimmed paper works cleanly.\n")
+                raise AssertionError(url)
+
+            with mock.patch.dict("os.environ", {"MINERU_API_TOKEN": ""}, clear=False), \
+                 mock.patch.object(mineru_extractor, "_count_pdf_pages_fast", return_value=25), \
+                 mock.patch.object(mineru_extractor, "_trim_pdf_to_main_body_bytes", return_value=(trimmed_bytes, 25, 11)), \
+                 mock.patch("urllib.request.urlopen", side_effect=_fake_urlopen), \
+                 mock.patch.object(mineru_extractor, "_http_put_binary", side_effect=_fake_put):
+                out, ext = extract_text_from_file(str(pdf_p), pdf_backend="mineru", mineru_cache_dir=str(cache_dir))
+
+            self.assertEqual(ext, "mineru")
+            self.assertEqual(uploaded, [trimmed_bytes])
+            self.assertIn("Trimmed paper works cleanly.", out)
+            orig_digest = hashlib.sha256(orig_bytes).hexdigest()
+            self.assertTrue((cache_dir / f"{orig_digest}.md").is_file())
+
 
 if __name__ == "__main__":
     unittest.main()

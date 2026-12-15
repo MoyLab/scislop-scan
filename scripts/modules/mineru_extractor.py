@@ -7,11 +7,12 @@ import io
 import json
 import os
 import pathlib
+import re
 import shutil
 import subprocess
 import tempfile
 import time
-from typing import Optional
+from typing import Optional, Tuple
 import urllib.error
 import urllib.parse
 import urllib.request
@@ -242,6 +243,47 @@ def _extract_via_local_cli(pdf_path: str, timeout: int = 360) -> str:
         return text
 
 
+_REF_PAGE_LINE_RE = re.compile(
+    r"(?im)^\s*(?:\d{1,2}\.?\s+|[IVX]{1,4}\.?\s+)?(?:references|bibliography)\s*$"
+)
+
+
+def _trim_pdf_to_main_body_bytes(
+    pdf_path: str, max_pages: int = _AGENT_MAX_PAGES
+) -> Optional[Tuple[bytes, int, int]]:
+    """对超过轻量限制的长 PDF，按 References 标题页截断裁剪正文页并返回 (bytes, total_pages, kept_pages)."""
+    try:
+        import fitz  # type: ignore
+    except ImportError:
+        return None
+    try:
+        doc = fitz.open(pdf_path)
+    except Exception:
+        return None
+    try:
+        total_pages = len(doc)
+        if total_pages <= 0:
+            return None
+        end_idx = min(total_pages, max_pages) - 1
+        start_scan = 3 if total_pages > 4 else 1
+        for idx in range(start_scan, min(total_pages, max_pages)):
+            txt = doc[idx].get_text("text") or ""
+            if _REF_PAGE_LINE_RE.search(txt):
+                end_idx = idx
+                break
+        sub = fitz.open()
+        try:
+            sub.insert_pdf(doc, from_page=0, to_page=end_idx)
+            trimmed = sub.tobytes(garbage=3, deflate=True)
+        finally:
+            sub.close()
+        return trimmed, total_pages, end_idx + 1
+    except Exception:
+        return None
+    finally:
+        doc.close()
+
+
 def extract_pdf_via_mineru(
     pdf_path: str,
     *,
@@ -286,10 +328,17 @@ def extract_pdf_via_mineru(
             p.name, pdf_bytes, token, language=language, timeout=timeout, poll_interval=max(3, poll_interval)
         )
     elif mode in ("auto", "agent"):
-        if not over_light_limit or mode == "agent":
+        upload_bytes = pdf_bytes
+        can_try_light = not over_light_limit
+        if over_light_limit and (mode == "agent" or not token):
+            trimmed = _trim_pdf_to_main_body_bytes(str(p), max_pages=_AGENT_MAX_PAGES)
+            if trimmed is not None and len(trimmed[0]) <= _AGENT_MAX_BYTES:
+                upload_bytes = trimmed[0]
+                can_try_light = True
+        if can_try_light or mode == "agent":
             try:
                 text = _extract_via_agent_lightweight(
-                    p.name, pdf_bytes, language=language, timeout=timeout, poll_interval=poll_interval
+                    p.name, upload_bytes, language=language, timeout=timeout, poll_interval=poll_interval
                 )
             except (MinerULimitError, urllib.error.URLError, RuntimeError, TimeoutError) as exc:
                 last_err = exc

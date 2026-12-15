@@ -1,6 +1,6 @@
 # `scislop-scan` 模块化架构与 `logic_ast` 语义微逻辑审计设计文档
 
-> **版本基线**：`scislop-scan` `v2.0.0` · `scripts/modules/` 底座 `v0.1.0` · `logic_ast` 切片 `logic-slice-v0.1` / 逻辑 IR `logic-ir-v0.2` / 骨架 `logic-skeleton-v0.1` / Verifier `0.2.1` · `method_grounding` `method-slice-v0.1` / `0.1.0` · `claim_evidence` `claim-slice-v0.1` / `0.1.0`
+> **版本基线**：`scislop-scan` `v2.0.1` · `scripts/modules/` 底座 `v0.1.0` · `logic_ast` 切片 `logic-slice-v0.1` / 逻辑 IR `logic-ir-v0.2` / 骨架 `logic-skeleton-v0.1` / Verifier `0.2.1` · `method_grounding` `method-slice-v0.1` / `0.1.0` · `claim_evidence` `claim-slice-v0.1` / `0.1.0`
 > **适用对象**：希望理解模块划分原理、扩展新检测器或复盘跨章节深度语义审计演进路径的开发者与研究者。
 
 ---
@@ -35,11 +35,11 @@
 
 ```text
 scripts/
-├── scan.py                      # 原有主编排入口（保持 CLI 参数与 100 分制完全向后兼容）
+├── scan.py                      # 原有主编排入口（保持 100 分制兼容，支持 --logic-json/--method-json/--claim-json 合流渲染）
 └── modules/
     ├── __init__.py              # 自动导出并注册全部 6 个内置模块
     ├── base.py                  # DocumentContext / Finding / ModuleResult / BaseModule / MODULE_REGISTRY
-    ├── mineru_extractor.py      # 可选 MinerU (mdize) PDF 插件（SHA-256 缓存 / 轻量免 token API / v4 / 本地回退）
+    ├── mineru_extractor.py      # 可选 MinerU (mdize) PDF 插件（SHA-256 缓存 / >20页正文自动裁剪 / 轻量免 token API / v4 / 本地回退）
     ├── legacy_adapters.py       # 确定性引擎薄适配器：NDLDModule / ProbeModule / CitationModule
     ├── section_partitioner.py   # 全篇排除式分节器（abstract/introduction/related_work/method/experiments/conclusion）
     ├── logic_ast/               # 可插拔句子级微逻辑审计模块
@@ -219,6 +219,6 @@ python3 scripts/modules/claim_evidence/cli.py verify /tmp/claim_slice.json --aud
 
 ## 8. 已知能力边界与后续演进方向
 
-1. **表格版面解析边界**：`logic_ast`、`method_grounding` 与 `claim_evidence` 已覆盖从引言微逻辑、方法实现到实验实证的主体链条，默认 `local` 后端以零外网依赖优先运行并由 `table_noisy_skip` 与 `.txt` 双栏穿插保护兜底防误杀；当面对多栏嵌套复杂实验表或公式密集 PDF 时，可在提取子命令追加 `--pdf-backend mineru`（或 `auto`，默认走免 token 轻量接口，<=10MB/<=20页）获得完整 Markdown 章节树与 `<table>` 结构化表格；极端关键表格仍建议配合主报告视觉核验或 `STAT_INCONSISTENCY` 共同复核。
+1. **表格版面解析边界**：`logic_ast`、`method_grounding` 与 `claim_evidence` 已覆盖从引言微逻辑、方法实现到实验实证的主体链条，默认 `local` 后端以零外网依赖优先运行并由 `table_noisy_skip` 与 `.txt` 双栏穿插保护兜底防误杀；当面对多栏嵌套复杂实验表或公式密集 PDF 时，可在提取子命令追加 `--pdf-backend mineru`（或 `auto`，未配 Token 遇到 >20 页附附录长文时会自动裁剪至 `References` 页后走轻量接口），并可通过 `scan.py --logic-json/--method-json/--claim-json` 一键合流进主报告；极端关键表格仍建议配合主报告视觉核验或 `STAT_INCONSISTENCY` 共同复核。
 2. **伪装型 AI 稿件的协同识别**：部分高级大模型端到端生成的论文在表面论证与结构组织上具备较高完备度，三类结构性深度模块可能均判定 `OK`，此时仍由 `NDLD v0.6` 与参考文献核验模块负责识别其行文套路或引用真伪。
 3. **平滑扩展能力**：依托 `BaseModule` 与 `MODULE_REGISTRY` 的注册机制，后续仍可复用 `DocumentContext` 与 `ModuleResult` 接入图表图文一致等专精诊断模块，而无需改动现有核心模块与主评分基准。

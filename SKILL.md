@@ -99,10 +99,10 @@ python3 scripts/scan.py <pdf_or_dir> --no-cite --json
 - **方法承诺落地核验（`method_grounding`）**：
   1. 运行 `python3 scripts/modules/method_grounding/cli.py extract <pdf> --out /tmp/method_slice.json` 配对抽取 `Introduction` 承诺与 `Method` 上下文；
   2. 启动只读子代理读取 `agents/method-grounding-auditor.md` 与 `/tmp/method_slice.json` 输出 `/tmp/method_audit.json`；
-  3. 运行 `python3 scripts/modules/method_grounding/cli.py verify /tmp/method_slice.json --audit /tmp/method_audit.json --md` 生成报告。
+  3. 运行 `python3 scripts/modules/method_grounding/cli.py verify /tmp/method_audit.json --slice /tmp/method_slice.json --json > /tmp/method_res.json` 生成结果（加 `--md` 可直接输出可读报告）。
 - **主张-实验实证核验（`claim_evidence`）**：
   1. 运行 `python3 scripts/modules/claim_evidence/cli.py extract <pdf> --out /tmp/claim_slice.json` 配对抽取 `Abstract / Introduction` 断言与 `Experiments` 上下文；
   2. 启动只读子代理读取 `agents/claim-evidence-auditor.md` 与 `/tmp/claim_slice.json` 输出 `/tmp/claim_audit.json`；
-  3. 运行 `python3 scripts/modules/claim_evidence/cli.py verify /tmp/claim_slice.json --audit /tmp/claim_audit.json --md` 生成报告（用毕清理 `/tmp/` 临时文件）。
+  3. 运行 `python3 scripts/modules/claim_evidence/cli.py verify /tmp/claim_audit.json --slice /tmp/claim_slice.json --json > /tmp/claim_res.json` 生成结果（可将各模块 JSON 传入 `python3 scripts/scan.py <pdf> --logic-json ... --method-json ... --claim-json ... --out report.md` 合流写入主报告；用毕清理 `/tmp/` 临时文件）。
 
-> **可选 MinerU 高精提取后端**：上述 `logic_ast slice`、`method_grounding extract` 与 `claim_evidence extract` 默认 `--pdf-backend local`（纯本地 PyMuPDF / pdftotext + 纯 `.txt` 双栏穿插保护，零外网调用）；遇到公式密集或实验表格双栏碎裂的 PDF（<=10MB 且 <=20 页可免 token 走轻量接口），可追加 `--pdf-backend mineru`（或 `--pdf-backend auto` 配合 `--mineru-cache-dir` 开启 SHA-256 缓存）获取结构化 Markdown 与 HTML 表格。
+> **可选 MinerU 高精提取后端**：上述 `logic_ast slice`、`method_grounding extract` 与 `claim_evidence extract` 默认 `--pdf-backend local`（纯本地 PyMuPDF / pdftotext + 纯 `.txt` 双栏穿插保护，零外网调用）；遇到公式密集或实验表格双栏碎裂的 PDF，可追加 `--pdf-backend mineru`（或 `--pdf-backend auto` 配合 `--mineru-cache-dir` 开启 SHA-256 缓存），免 Token 轻量接口遇到 >20 页含附录长文时会自动本地裁剪至 `References` 页后上传。

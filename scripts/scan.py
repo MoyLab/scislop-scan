@@ -949,11 +949,80 @@ def render_markdown(report_bundle):
             lines.append("1. 当前自动化定量指标未见明显异常，按常规科研指导或投稿前检查即可。")
         lines.append("")
 
+        deep_audits = p.get("deep_audits") or []
+        if deep_audits:
+            lines.append("**v2 深度语义审计附表（独立诊断模块，不影响 100 分制）**")
+            deep_rows = []
+            for da in deep_audits:
+                mod_name = da.get("module") or "deep"
+                st = da.get("status") or "UNKNOWN"
+                sm = da.get("summary") or ""
+                lines.append(f"- **`{mod_name}`** (`{st}`): {sm}")
+                for f in (da.get("findings") or []):
+                    loc = ", ".join(f.get("sent_ids") or []) or f.get("section") or "-"
+                    deep_rows.append((
+                        mod_name,
+                        f.get("severity") or "MEDIUM",
+                        f.get("rule_id") or "-",
+                        loc,
+                        str(f.get("message") or "").replace("|", "\\|"),
+                    ))
+            if deep_rows:
+                lines.extend([
+                    "",
+                    "| 模块 | 严重度 | 规则 | 位置 | 诊断说明 |",
+                    "|---|---|---|---|---|",
+                ])
+                for mod_name, sev, rule_id, loc, msg in deep_rows[:25]:
+                    lines.append(f"| `{mod_name}` | `{sev}` | `{rule_id}` | `{loc}` | {msg} |")
+            lines.append("")
+
     lines.extend([
         "---",
         "> 注：本报告基于工程元数据、结构化文本统计、数学自洽复算与公开数据库元数据进行客观预筛，不作为学术不端认定依据；高风险线索请结合原始训练日志、代码与文献原文进一步确认。",
     ])
     return "\n".join(lines)
+
+
+def _load_deep_audit_items(json_path):
+    if not json_path:
+        return []
+    with open(json_path, "r", encoding="utf-8") as fh:
+        raw = json.load(fh)
+    if isinstance(raw, dict):
+        return [raw]
+    if isinstance(raw, list):
+        return [x for x in raw if isinstance(x, dict)]
+    return []
+
+
+def attach_deep_audits(scored_papers, deep_items):
+    """将可选 v2 深度模块 JSON 结果挂载到对应论文条目上（不改动任何 100 分制分数）。"""
+    if not scored_papers or not deep_items:
+        return
+    if len(scored_papers) == 1:
+        single_matched = []
+        stem = os.path.splitext(scored_papers[0].get("filename") or os.path.basename(scored_papers[0].get("file") or ""))[0]
+        for item in deep_items:
+            pid = str((item.get("meta") or {}).get("paper_id") or "").strip()
+            if not pid or pid == stem or len(deep_items) <= 3:
+                single_matched.append(item)
+        if single_matched:
+            scored_papers[0]["deep_audits"] = single_matched
+        return
+
+    by_stem = {}
+    for p in scored_papers:
+        fname = p.get("filename") or os.path.basename(p.get("file") or "")
+        stem = os.path.splitext(fname)[0]
+        if stem:
+            by_stem[stem] = p
+
+    for item in deep_items:
+        pid = str((item.get("meta") or {}).get("paper_id") or "").strip()
+        target = by_stem.get(pid)
+        if target is not None:
+            target.setdefault("deep_audits", []).append(item)
 
 
 def main():
@@ -964,6 +1033,9 @@ def main():
     ap.add_argument("--all-refs", action="store_true")
     ap.add_argument("--no-cite", action="store_true", help="Skip online citation verification")
     ap.add_argument("--workers", type=int, default=2)
+    ap.add_argument("--logic-json", help="Optional logic_ast ModuleResult JSON to merge into the report")
+    ap.add_argument("--method-json", help="Optional method_grounding ModuleResult JSON to merge into the report")
+    ap.add_argument("--claim-json", help="Optional claim_evidence ModuleResult JSON to merge into the report")
     ap.add_argument("--out", help="Write Markdown report to file path")
     ap.add_argument("--json", action="store_true", help="Output structured JSON to stdout")
     args = ap.parse_args()
@@ -995,6 +1067,13 @@ def main():
         scored_papers.append(
             score_paper(r, cite_res=cite_res, paper_type=args.paper_type)
         )
+
+    deep_items = (
+        _load_deep_audit_items(args.logic_json)
+        + _load_deep_audit_items(args.method_json)
+        + _load_deep_audit_items(args.claim_json)
+    )
+    attach_deep_audits(scored_papers, deep_items)
 
     cite_desc = (
         "离线跳过联网核验（其余 80 分线性折算至 100 分）"

@@ -1,6 +1,6 @@
 # SciSlop Scan 工程架构与指标规范手册（Developer Reference）
 
-> **适用版本**：`scislop-scan` `v2.0.0` / `NDLD v0.6`（模型配置 `T2_M5_alpha048`）  
+> **适用版本**：`scislop-scan` `v2.0.1` / `NDLD v0.6`（模型配置 `T2_M5_alpha048`）  
 > **目标读者**：希望深入理解检测引擎数学原理、集成 JSON 输出接口、复现离线评测或向引擎贡献新特征的工程开发者与计算语言学研究者。
 
 这份手册参照 Diátaxis 技术文档架构编写，分为 **架构与契约（Ch.1）**、**预处理与切片管线（Ch.2）**、**NDLD v0.6 特征规范卡（Ch.3）**、**概率推理引擎与手算验证（Ch.4）**、**全链路探针与评分规范（Ch.5）** 及 **二次开发与 Schema（Ch.6）** 六个部分。文中涉及的函数名、正则表达式、阈值常量、JSON 键名及算例数值均直接对齐源码实现与生产模型参数。
@@ -453,7 +453,7 @@ scislop-scan/
 │   ├── method-grounding-auditor.md  # method_grounding 核验子代理：检查 Intro 承诺在 Method 中的落地与符号定义
 │   └── claim-evidence-auditor.md    # claim_evidence 核验子代理：检查 Abstract/Intro 主张与 Experiments 数据支撑
 ├── scripts/
-│   ├── scan.py                  # 主控入口（--paper-type / --max-refs / --all-refs / --no-cite / --workers / --out / --json）
+│   ├── scan.py                  # 主控入口（支持 --paper-type / --no-cite / --logic-json / --method-json / --claim-json / --out / --json）
 │   ├── slop-probe.py            # PDF 物理层、安全门禁、PPS 词表、SciSlop 结构与统计探针（支持 --text-only / --summary）
 │   ├── ndld.py                  # NDLD v0.6 文本切分、10+3+2 特征提取、Bounded-LLR 引擎
 │   ├── ndld_model_v06.json      # 冻结模型参数与人类参考基线
@@ -474,7 +474,7 @@ scislop-scan/
 │   ├── benchmark-and-methodology.md  # Benchmark v4、交叉验证与 Pangram 横向评测报告
 │   ├── benchmark_v4_public_manifest.csv  # 公开评测论文溯源清单
 │   └── guide-and-faq.md         # CLI 进阶用法、OpenAlex Key 池配置、get-paper 联动与 FAQ
-└── tests/                       # 纯标准库单元测试套件（49 项）：
+└── tests/                       # 纯标准库单元测试套件（51 项）：
     ├── test_ndld.py             # NDLD 特征、Bounded-LLR 抗孤立点、Writing Hygiene 回归
     ├── test_scan_scoring.py     # 五维评分地板、--no-cite 线性折算、Render 容错
     ├── test_slop_probe.py       # 批量扫描容错（cross_compare 跳过坏文件）与解析错误分级（classify_level）回归

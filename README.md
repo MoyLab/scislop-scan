@@ -10,7 +10,7 @@
 
 [![CI](https://github.com/MoyLab/scislop-scan/actions/workflows/ci.yml/badge.svg)](https://github.com/MoyLab/scislop-scan/actions/workflows/ci.yml)
 [![License: MulanPSL-2.0](https://img.shields.io/badge/License-MulanPSL--2.0-blue.svg)](./LICENSE)
-[![Release](https://img.shields.io/badge/Release-v2.0.0-blue.svg)](https://github.com/MoyLab/scislop-scan/releases)
+[![Release](https://img.shields.io/badge/Release-v2.0.1-blue.svg)](https://github.com/MoyLab/scislop-scan/releases)
 
 [核心亮点](#核心亮点与边界) · [30 秒上手](#30-秒快速上手) · [报告效果](#报告输出效果一览) · [工作原理](#工作原理与评估体系) · [评测对比](#评测结果与横向对比) · [文档导航](#文档导航按角色快速直达)
 
@@ -28,7 +28,7 @@
 | ⚖️ **双轨 100 分制解耦** | 严格分离 **实证真实性（60 分）** 与 **行文自然度（40 分）**，绝不把语法润色混同于数据造假 |
 | 🧠 **白盒离线叙事引擎** | **NDLD**：7 维抗年代漂移特征 + 3 维人类写作反证 + 截断贝叶斯模型，附悬空指代与缩写重复检查 |
 | 🧩 **v2 深度语义审计** | 可选只读子代理串联 **`logic_ast`**（句级逻辑跳步）、**`method_grounding`**（方法承诺与符号落地）、**`claim_evidence`**（主张与实验表一致） |
-| 📄 **双解析引擎与防护** | 默认零依赖本地 PyMuPDF/pdftotext + **`.txt` 双栏混排保护**；遇到复杂公式/实验表可切换 **`--pdf-backend mineru`**（免 Token 轻量接口 + SHA-256 缓存） |
+| 📄 **双解析引擎与防护** | 默认零依赖本地 PyMuPDF/pdftotext + **`.txt` 双栏混排保护**；遇到复杂公式/实验表可切换 **`--pdf-backend mineru`**（免 Token 轻量接口，>20 页自动裁剪正文 + SHA-256 缓存） |
 | 🔢 **统计复算与三源文献** | 重算 $t / F / \chi^2 / r / d_z$ 参数检验与 GRIM 均值校验；**OpenAlex + Crossref + arXiv** 三源并发查引，限流不按假引扣分 |
 
 | 它能帮你做什么 | 它绝不做什么 |
@@ -64,10 +64,11 @@ python3 scripts/scan.py path/to/paper.pdf
 python3 scripts/scan.py path/to/dir/ --out report.md
 python3 scripts/scan.py theory.pdf --paper-type theory --no-cite
 
-# 2. 第二道防线（v2 按需）：逻辑切片 / 方法落地 / 实验提取
+# 2. 第二道防线（v2 按需）：逻辑切片 / 方法落地 / 实验提取 & 一键合流报告
 python3 scripts/modules/logic_ast/cli.py slice paper.pdf --out /tmp/sl.json
 python3 scripts/modules/claim_evidence/cli.py extract paper.pdf \
   --pdf-backend mineru --out /tmp/ce.json
+python3 scripts/scan.py paper.pdf --logic-json /tmp/la.json --claim-json /tmp/ce_res.json
 ```
 
 **方式二 · 在 AI 助手中对话触发（作为 Agent Skill）**
@@ -203,7 +204,7 @@ scislop-scan/
 ├── references/                          # 评分标准、报告模板与指标指引
 ├── docs/                                # 开发者手册、v2 深度设计文档、Benchmark 报告与 FAQ
 ├── assets/logo.svg                      # Swiss Ink Logo
-├── tests/                               # 纯标准库回归单元测试（49 项）
+├── tests/                               # 纯标准库回归单元测试（51 项）
 ├── install.sh                           # 全局软链安装脚本
 └── LICENSE                              # MulanPSL-2.0
 ```
@@ -214,4 +215,4 @@ scislop-scan/
 
 ## 参与贡献与许可协议
 
-欢迎提交 Issue 或 Pull Request！新增语言特征前请查阅 [开发者参考手册第 6 章](./docs/developer-guide.md#63-新增或调优特征的四步准入工作流与源码注册清单)，并运行 `python3 -m unittest discover -s tests -v` 确保全部 `49` 项测试通过。本项目基于 [MulanPSL-2.0](./LICENSE) 开源。
+欢迎提交 Issue 或 Pull Request！新增语言特征前请查阅 [开发者参考手册第 6 章](./docs/developer-guide.md#63-新增或调优特征的四步准入工作流与源码注册清单)，并运行 `python3 -m unittest discover -s tests -v` 确保全部 `51` 项测试通过。本项目基于 [MulanPSL-2.0](./LICENSE) 开源。

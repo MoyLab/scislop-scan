@@ -10,7 +10,7 @@
 
 [![CI](https://github.com/MoyLab/scislop-scan/actions/workflows/ci.yml/badge.svg)](https://github.com/MoyLab/scislop-scan/actions/workflows/ci.yml)
 [![License: MulanPSL-2.0](https://img.shields.io/badge/License-MulanPSL--2.0-blue.svg)](./LICENSE)
-[![Release](https://img.shields.io/badge/Release-v2.0.0-blue.svg)](https://github.com/MoyLab/scislop-scan/releases)
+[![Release](https://img.shields.io/badge/Release-v2.0.1-blue.svg)](https://github.com/MoyLab/scislop-scan/releases)
 
 [Highlights](#highlights--scope) · [Quick Start](#30-second-quick-start) · [Sample Output](#sample-audit-output) · [How It Works](#how-it-works) · [Benchmarks](#benchmarks--comparison) · [Docs](#documentation-by-role)
 
@@ -28,7 +28,7 @@ Black-box AI detectors returning only **"83% AI probability"** give **no actiona
 | ⚖️ **Strict Dual-Track Scoring** | Decouples **Empirical Integrity (60 pts)** from **Linguistic Originality (40 pts)** so heavy LLM grammar polishing never masquerades as data fabrication |
 | 🧠 **White-Box Discourse Engine** | **NDLD**: 7 drift-resistant risk features + 3 human scholarly protective signals inside an asymmetric truncated-LLR Bayesian model, plus dangling-reference and acronym-hygiene checks |
 | 🧩 **v2 Deep Semantic Audits** | Decoupled read-only subagents run **`logic_ast`** (micro-logic leaps), **`method_grounding`** (intro promises & symbol definitions), and **`claim_evidence`** (claims vs. experimental/ablation tables) |
-| 📄 **Dual PDF Backends & Guard** | Default offline PyMuPDF/pdftotext + **`.txt` column-interleave guard**; switch to **`--pdf-backend mineru`** (token-free lightweight API + SHA-256 disk cache) for dense formulas & tables |
+| 📄 **Dual PDF Backends & Guard** | Default offline PyMuPDF/pdftotext + **`.txt` column-interleave guard**; switch to **`--pdf-backend mineru`** (token-free lightweight API, auto-trims >20pp PDFs to References + SHA-256 disk cache) for dense formulas & tables |
 | 🔢 **Stat Math & 3-Source Refs** | Recomputes $t / F / \chi^2 / r / d_z$ p-values and GRIM means; checks references via **OpenAlex + Crossref + arXiv** without penalizing API rate limits as fake citations |
 
 | Built For | Explicitly Not For |
@@ -64,10 +64,11 @@ python3 scripts/scan.py path/to/paper.pdf
 python3 scripts/scan.py path/to/dir/ --out audit_report.md
 python3 scripts/scan.py theory.pdf --paper-type theory --no-cite
 
-# 2. Second line of defense (v2 optional): deep semantic extractors
+# 2. Second line of defense (v2 optional): deep semantic extractors & merged report
 python3 scripts/modules/logic_ast/cli.py slice paper.pdf --out /tmp/sl.json
 python3 scripts/modules/claim_evidence/cli.py extract paper.pdf \
   --pdf-backend mineru --out /tmp/ce.json
+python3 scripts/scan.py paper.pdf --logic-json /tmp/la.json --claim-json /tmp/ce_res.json
 ```
 
 **Option 2 · Conversational Prompt (as an Agent Skill)**
@@ -203,7 +204,7 @@ scislop-scan/
 ├── references/                          # Rubric, report template & indicator guide
 ├── docs/                                # Developer reference, v2 deep design doc, benchmarks & FAQ
 ├── assets/logo.svg                      # Swiss Ink Logo
-├── tests/                               # Standard-library unit test suite (49 tests)
+├── tests/                               # Standard-library unit test suite (51 tests)
 ├── install.sh                           # Global symlink installer
 └── LICENSE                              # MulanPSL-2.0
 ```
@@ -214,4 +215,4 @@ scislop-scan/
 
 ## Contributing & License
 
-Issues and Pull Requests are welcome! Before adding features, review [Section 6.3 of the Developer Reference](./docs/developer-guide.md#63-新增或调优特征的四步准入工作流与源码注册清单) and verify all `49` unit tests pass via `python3 -m unittest discover -s tests -v`. Licensed under [MulanPSL-2.0](./LICENSE).
+Issues and Pull Requests are welcome! Before adding features, review [Section 6.3 of the Developer Reference](./docs/developer-guide.md#63-新增或调优特征的四步准入工作流与源码注册清单) and verify all `51` unit tests pass via `python3 -m unittest discover -s tests -v`. Licensed under [MulanPSL-2.0](./LICENSE).

@@ -33,9 +33,11 @@ python3 scripts/modules/logic_ast/cli.py slice paper.pdf --out /tmp/slice.json
 python3 scripts/modules/method_grounding/cli.py extract paper.pdf --pdf-backend mineru --mineru-cache-dir /tmp/mcache --out /tmp/method_slice.json
 # 3. 主张-实验表格一致性切片（保留 MinerU HTML <table> 结构，或本地启用 table_noisy_skip 防护）
 python3 scripts/modules/claim_evidence/cli.py extract paper.pdf --pdf-backend mineru --mineru-cache-dir /tmp/mcache --out /tmp/claim_slice.json
+# 4. 将深度审计 JSON 一键合流写入统一 Markdown 体检报告（不影响原有 100 分制）
+python3 scripts/scan.py paper.pdf --logic-json /tmp/logic_res.json --method-json /tmp/method_res.json --claim-json /tmp/claim_res.json --out report.md
 ```
 
-> - **MinerU 后端分级策略**：默认 `--pdf-backend local` 纯离线运行（并内置 `.txt` 预提取双栏混排风险保护 `column_interleave_suspected`）；显式开启 `mineru` 或 `auto` 时，对 `<=10MB` 且 `<=20 页` 的 PDF 默认走免 Token 轻量接口并按 SHA-256 落盘缓存；超过 20 页可通过环境变量 `MINERU_API_TOKEN` 走 v4 接口或使用本地 `mineru-kit`。详细两阶段流水线参阅 [模块化与逻辑审计设计文档](./logic-ast-design.md)。
+> - **MinerU 后端分级策略**：默认 `--pdf-backend local` 纯离线运行（并内置 `.txt` 预提取双栏混排风险保护 `column_interleave_suspected`）；显式开启 `mineru` 或 `auto` 时，对 `<=10MB` 且 `<=20 页` 的 PDF 默认走免 Token 轻量接口并按原文件 SHA-256 落盘缓存；**超过 20 页的附附录长文在未配置 Token 时会自动利用本地 PyMuPDF 识别 `References` 页并裁剪正文子 PDF 提交轻量接口**（如需完整附录全文，可配置 `MINERU_API_TOKEN` 走 v4 接口或使用本地 `mineru-kit`）。详细两阶段流水线参阅 [模块化与逻辑审计设计文档](./logic-ast-design.md)。
 
 ---
 
@@ -110,7 +112,7 @@ bash get-paper/setup.sh
 # 静态语法编译检查
 python3 -m py_compile scripts/*.py scripts/modules/*.py scripts/modules/*/*.py
 
-# 运行全量单元测试（覆盖 49 项：批处理容错、限流不罚分、NDLD、logic_ast、MinerU 插件与双栏保护等）
+# 运行全量单元测试（覆盖 51 项：批处理容错、限流不罚分、NDLD、logic_ast、合流渲染、MinerU 自动裁剪与双栏保护等）
 python3 -m unittest discover -s tests -v
 ```
 

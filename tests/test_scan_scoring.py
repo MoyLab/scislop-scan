@@ -159,6 +159,50 @@ class ScanScoringFloorTest(unittest.TestCase):
         self.assertIn("Score: N/A (UNREADABLE · ALERT)", md)
         self.assertIn("Security Gate: `ALERT`", md)
 
+    def test_render_markdown_includes_deep_audits_without_changing_score(self):
+        good = scan.score_paper(_base_probe(path="demo_paper.pdf"), cite_res=None, paper_type="auto")
+        orig_score = good["total_score"]
+        orig_grade = good["grade"]
+        deep = [
+            {
+                "module": "logic_ast",
+                "status": "ALERT",
+                "summary": "发现 1 项逻辑断层。",
+                "findings": [
+                    {
+                        "rule_id": "NON_SEQUITUR",
+                        "severity": "HIGH",
+                        "section": "introduction",
+                        "sent_ids": ["S4", "S5"],
+                        "message": "S4->S5 缺少前提|桥接",
+                    }
+                ],
+                "meta": {"paper_id": "demo_paper"},
+            },
+            {
+                "module": "claim_evidence",
+                "status": "WARN",
+                "summary": "1 项主张缺表支撑。",
+                "findings": [],
+                "meta": {"paper_id": "demo_paper"},
+            },
+        ]
+        scan.attach_deep_audits([good], deep)
+        self.assertEqual(good["total_score"], orig_score)
+        self.assertEqual(good["grade"], orig_grade)
+        md = scan.render_markdown({
+            "generated_at": "2026-12-15T19:55:00",
+            "paper_type": "auto",
+            "cite_mode_desc": "离线跳过联网核验",
+            "cross_paper": None,
+            "papers": [good],
+        })
+        self.assertIn("v2 深度语义审计附表（独立诊断模块，不影响 100 分制）", md)
+        self.assertIn("`logic_ast`", md)
+        self.assertIn("`NON_SEQUITUR`", md)
+        self.assertIn("前提\\|桥接", md)
+        self.assertIn("`claim_evidence`", md)
+
 
 if __name__ == "__main__":
     unittest.main()
