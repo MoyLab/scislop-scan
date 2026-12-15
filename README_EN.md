@@ -56,13 +56,7 @@ cd ~/.agents/skills/scislop-scan && ./install.sh --with-agent
 
 ### Step 2: Run via CLI or Natural Language
 
-<table>
-<tr>
-<th>Standalone CLI (Main Audit + v2 Deep Slicers)</th>
-<th>Conversational Prompt (as an Agent Skill)</th>
-</tr>
-<tr>
-<td>
+**Option 1 · Standalone CLI (Main Audit + v2 Deep Slicers)**
 
 ```bash
 # 1. First line of defense: 100-point rubric audit
@@ -72,21 +66,15 @@ python3 scripts/scan.py theory.pdf --paper-type theory --no-cite
 
 # 2. Second line of defense (v2 optional): deep semantic extractors
 python3 scripts/modules/logic_ast/cli.py slice paper.pdf --out /tmp/sl.json
-python3 scripts/modules/claim_evidence/cli.py extract paper.pdf --pdf-backend mineru --out /tmp/ce.json
+python3 scripts/modules/claim_evidence/cli.py extract paper.pdf \
+  --pdf-backend mineru --out /tmp/ce.json
 ```
 
-</td>
-<td>
-
-Once installed, ask your assistant in plain language:
+**Option 2 · Conversational Prompt (as an Agent Skill)**
 
 - *"Run `scislop-scan` on `draft.pdf` and check for hallucinated citations or LLM prose."*
 - *"This intro reads smoothly yet feels disconnected — run a `logic_ast` audit."*
 - *"Verify method grounding and experimental tables with `--pdf-backend mineru`."*
-
-</td>
-</tr>
-</table>
 
 > **Optional Full-Text Extension**: When [`get-paper`](https://github.com/morningD/ECNU-literature-quick-access) is installed alongside `scislop-scan`, deep citation checks can fetch paywalled IEEE / ACM / Springer / ScienceDirect PDFs automatically (see [Guide & FAQ](./docs/guide-and-faq.md#3-可选扩展配套安装-get-paper-skill-解锁全文深度核查)).
 

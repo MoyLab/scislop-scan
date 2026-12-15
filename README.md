@@ -56,13 +56,7 @@ cd ~/.agents/skills/scislop-scan && ./install.sh --with-agent
 
 ### 第 2 步：CLI 命令行或对话开跑
 
-<table>
-<tr>
-<th>命令行独立运行（主评分 + v2 深度切片 CLI）</th>
-<th>在 AI 助手中对话触发（作为 Agent Skill）</th>
-</tr>
-<tr>
-<td>
+**方式一 · 命令行独立运行（主评分 + v2 深度切片 CLI）**
 
 ```bash
 # 1. 第一道防线：100 分制全面体检（默认本地解析 + 联网查引）
@@ -72,21 +66,15 @@ python3 scripts/scan.py theory.pdf --paper-type theory --no-cite
 
 # 2. 第二道防线（v2 按需）：逻辑切片 / 方法落地 / 实验提取
 python3 scripts/modules/logic_ast/cli.py slice paper.pdf --out /tmp/sl.json
-python3 scripts/modules/claim_evidence/cli.py extract paper.pdf --pdf-backend mineru --out /tmp/ce.json
+python3 scripts/modules/claim_evidence/cli.py extract paper.pdf \
+  --pdf-backend mineru --out /tmp/ce.json
 ```
 
-</td>
-<td>
-
-安装 Skill 后直接对助手提出自然语言需求即可：
+**方式二 · 在 AI 助手中对话触发（作为 Agent Skill）**
 
 - *“用 `scislop-scan` 体检 `draft.pdf`，重点看文献真伪和 AI 腔。”*
 - *“这篇引言看着顺但感觉怪怪的，跑一遍 `logic_ast` 句子逻辑审计。”*
 - *“用 `--pdf-backend mineru` 核查一下方法承诺和实验表数据是否对得上。”*
-
-</td>
-</tr>
-</table>
 
 > **按需扩展**：若环境中已安装 [`get-paper`](https://github.com/morningD/ECNU-literature-quick-access)，遇疑点引文可自动拉取 IEEE / ACM / Springer 全文对比，详情见 [进阶指南](./docs/guide-and-faq.md#3-可选扩展配套安装-get-paper-skill-解锁全文深度核查)。
 
