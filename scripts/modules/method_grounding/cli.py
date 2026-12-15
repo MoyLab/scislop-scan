@@ -31,7 +31,8 @@ def format_markdown_report(res: ModuleResult) -> str:
 
     lines.extend(["| 严重度 | 规则 | 诊断说明 |", "|---|---|---|"])
     for f in res.findings:
-        lines.append(f"| `{f.severity}` | `{f.rule_id}` | {f.message.replace('|', '\\|')} |")
+        msg = f.message.replace("|", "\\|")
+        lines.append(f"| `{f.severity}` | `{f.rule_id}` | {msg} |")
     lines.append("")
     return "\n".join(lines)
 
