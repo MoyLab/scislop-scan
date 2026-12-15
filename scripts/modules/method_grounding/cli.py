@@ -37,13 +37,19 @@ def format_markdown_report(res: ModuleResult) -> str:
 
 
 def _cmd_extract(args: argparse.Namespace) -> int:
-    ctx = DocumentContext.from_path(args.input, paper_id=args.paper_id or "")
+    ctx = DocumentContext.from_path(
+        args.input,
+        paper_id=args.paper_id or "",
+        pdf_backend=args.pdf_backend,
+        mineru_cache_dir=args.mineru_cache_dir,
+    )
     pkt = extract_method_slice(
         ctx.raw_text,
         paper_id=ctx.paper_id,
         max_promise_chars=args.max_promise_chars,
         max_method_chars=args.max_method_chars,
     )
+    pkt["extractor"] = ctx.meta.get("extractor", "unknown")
     payload = json.dumps(pkt, ensure_ascii=False, indent=2)
     if args.out:
         out_p = pathlib.Path(args.out)
@@ -77,6 +83,8 @@ def build_parser() -> argparse.ArgumentParser:
     p_ext.add_argument("--paper-id", default="", help="匿名或自定义论文 ID")
     p_ext.add_argument("--max-promise-chars", type=int, default=12000)
     p_ext.add_argument("--max-method-chars", type=int, default=22000)
+    p_ext.add_argument("--pdf-backend", choices=["local", "auto", "mineru"], default="local")
+    p_ext.add_argument("--mineru-cache-dir", default=None)
 
     p_ver = sub.add_parser("verify", help="校验 method_grounding 审计 JSON 并生成结果")
     p_ver.add_argument("audit_json", help="审计 JSON 路径")

@@ -29,9 +29,9 @@ _BOILERPLATE_LINE_RE = re.compile(
     r")$"
 )
 
-# 正文末尾截断标记（References / Appendix / 声明节）
+# 正文末尾截断标记（References / Appendix / 声明节，兼容 Markdown 标题前缀）
 _TAIL_CUT_RE = re.compile(
-    r"(?im)^\s*(?:\d{1,2}\.?\s+|[IVX]{1,4}\.?\s+)?"
+    r"(?im)^\s*(?:#{1,6}\s+)?(?:\d{1,2}\.?\s+|[IVX]{1,4}\.?\s+)?"
     r"(?:references|bibliography|acknowledg(?:e)?ments?|broader\s+impacts?|"
     r"ethics\s+statement|reproducibility\s+statement|author\s+contributions?|"
     r"appendix|appendices|supplementary\s+material)\s*$"
@@ -46,8 +46,13 @@ _SMALL_CAPS_OTHER_RE = re.compile(r"\b([B-HJ-Z])\s+([A-Z]{2,})\b")
 
 
 def _normalize_heading_line(line: str) -> str:
-    """规范化 PDF 提取时产生的小型大写（Small Caps）首字母空格行."""
+    """规范化 Markdown 标题标记与 PDF 提取时产生的小型大写（Small Caps）首字母空格行."""
     s = line.strip()
+    if not s:
+        return s
+    s = re.sub(r"^#{1,6}\s+", "", s).strip()
+    if len(s) > 4 and ((s.startswith("**") and s.endswith("**")) or (s.startswith("__") and s.endswith("__"))):
+        s = s[2:-2].strip()
     if not s or len(s) > 85:
         return s
     # 仅在整行以大写字母为主（无常规连续小写词）时尝试拼接，防止误伤正常英文句子
@@ -156,8 +161,32 @@ def _detect_explicit_connective(sent_text: str) -> Optional[Dict[str, str]]:
     return None
 
 
-def _has_bare_anaphora(sent_text: str) -> bool:
-    return bool(_BARE_ANAPHORA_HEAD_RE.match(sent_text.strip()))
+def _detect_column_interleave_risk(
+    sentences: List[Dict[str, Any]],
+    raw_text: str,
+) -> Tuple[bool, List[str]]:
+    """检测纯 .txt 等预提取文本是否存在双栏交错混排风险."""
+    total = len(sentences)
+    if total == 0:
+        return False, []
+    noisy_cnt = sum(1 for s in sentences if s.get("extraction_noisy"))
+    noisy_ratio = noisy_cnt / max(1, total)
+    hyphen_space_cnt = len(re.findall(r"\b[a-z]{2,}-\s+[a-z]{2,}\b", raw_text or ""))
+    glued_heading_cnt = sum(
+        1 for s in sentences if re.search(r"--\s*\d+\s+[A-Z][a-z]+", s.get("text", ""))
+    )
+
+    suspected = (noisy_cnt >= 4 and noisy_ratio >= 0.08) and (
+        hyphen_space_cnt >= 4 or glued_heading_cnt >= 1
+    )
+    signals: List[str] = []
+    if noisy_cnt:
+        signals.append(f"noisy={noisy_cnt}/{total} ({noisy_ratio:.1%})")
+    if hyphen_space_cnt:
+        signals.append(f"hyphen_breaks={hyphen_space_cnt}")
+    if glued_heading_cnt:
+        signals.append(f"glued_headings={glued_heading_cnt}")
+    return suspected, signals
 
 
 def _strip_tail_sections(cleaned: str) -> str:
@@ -281,10 +310,21 @@ def _extract_section_texts(cleaned: str) -> Tuple[Dict[str, str], bool]:
     return result, fallback_used
 
 
+def _has_bare_anaphora(sent_text: str) -> bool:
+    return bool(_BARE_ANAPHORA_HEAD_RE.match(sent_text.strip()))
+
+
+_MD_IMAGE_LINE_RE = re.compile(r"^!\[[^\]]*\]\([^)]*\)\s*$")
+_HTML_TABLE_BLOCK_RE = re.compile(r"(?is)<table\b.*?</table>")
+_HTML_TABLE_TAG_RE = re.compile(r"(?i)</?(?:table|tbody|thead|tfoot|tr|td|th)\b[^>]*>")
+
+
 def _split_clean_sentences(block_text: str) -> List[str]:
-    """按段落规范断句，并过滤过短、孤立图注标签堆及纯公式/表格噪音行."""
+    """按段落规范断句，并过滤过短、图片占位、HTML表格及孤立图注标签堆."""
     if not block_text:
         return []
+
+    block_text = _HTML_TABLE_BLOCK_RE.sub("\n\n", block_text)
 
     abbrev_map = [
         (r"\b(et\s+al)\.", r"\1<DOT>"),
@@ -302,6 +342,13 @@ def _split_clean_sentences(block_text: str) -> List[str]:
         norm = re.sub(r"\s+", " ", para).strip()
         if not norm:
             continue
+        if _MD_IMAGE_LINE_RE.match(norm):
+            continue
+        if _HTML_TABLE_TAG_RE.search(norm):
+            norm = _HTML_TABLE_TAG_RE.sub(" ", norm)
+            norm = re.sub(r"\s+", " ", norm).strip()
+            if not norm:
+                continue
         # 若段落整体像 `Figure 1:` / `Table 2:` 题注，跳过以免干扰正文逻辑链分析
         if re.match(r"^(?:Figure|Fig\.|Table|Algorithm)\s+\d+\s*[:.]", norm):
             continue
@@ -390,6 +437,8 @@ def slice_paper_for_logic(
         if len(sentences) >= max_total:
             break
 
+    interleave_suspected, interleave_signals = _detect_column_interleave_risk(sentences, raw_text or "")
+
     return {
         "schema_version": SLICE_SCHEMA_VERSION,
         "paper_id": paper_id,
@@ -397,6 +446,8 @@ def slice_paper_for_logic(
         "section_counts": section_counts,
         "total_sentences": len(sentences),
         "noisy_sentence_count": noisy_sentence_count,
+        "column_interleave_suspected": interleave_suspected,
+        "interleave_signals": interleave_signals,
         "truncated": truncated,
         "fallback_slicing": fallback_used,
         "sentences": sentences,

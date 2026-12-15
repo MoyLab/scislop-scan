@@ -2,6 +2,7 @@
 """logic_ast v0.2 确定性语义逻辑 Verifier：在 LLVM 逻辑块 IR 上运行 6 条纯语义 Pass."""
 
 import pathlib
+import re
 import sys
 from typing import Any, Dict, List, Optional, Set, Tuple
 
@@ -32,6 +33,11 @@ _DEFECT_SUGGESTIONS = {
     "BOGUS_PARALLELISM": "拆解维度混杂或强行凑数的并列句，区分主次并核实每一项与上下文的真实联系。",
     "UNEXPLAINED_ASSERTION": "将该抽象断语展开为具体的机制说明、理论条件或实证依据，避免口号式跳接。",
 }
+
+
+def _extract_sent_num(sid: str) -> Optional[int]:
+    m = re.match(r"^S(\d+)$", (sid or "").strip())
+    return int(m.group(1)) if m else None
 
 
 def lint_logic_ir(
@@ -96,6 +102,10 @@ def lint_logic_ir(
     findings: List[Finding] = []
     seen_keys: Set[Tuple[str, Tuple[str, ...]]] = set()
     noisy_sids: Set[str] = {sid for sid, item in sent_map.items() if item.get("extraction_noisy")}
+    interleave_suspected = bool(isinstance(slice_packet, dict) and slice_packet.get("column_interleave_suspected"))
+    noisy_blocks: Set[str] = {
+        b["block_id"] for b in ir["blocks"] if any(s in noisy_sids for s in b["sent_ids"])
+    }
     noisy_exempted_cnt = 0
 
     def _add_finding(finding: Finding) -> None:
@@ -116,6 +126,9 @@ def lint_logic_ir(
         from_s = tr["from_sent"]
         to_s = tr["to_sent"]
         if from_s in noisy_sids or to_s in noisy_sids:
+            noisy_exempted_cnt += 1
+            continue
+        if interleave_suspected and (tr["src_block"] in noisy_blocks or tr["dst_block"] in noisy_blocks):
             noisy_exempted_cnt += 1
             continue
         sec_from = section_of(from_s, tr["src_block"])
@@ -150,6 +163,14 @@ def lint_logic_ir(
         if dtype in ("NON_SEQUITUR", "SCOPE_SHIFT") and any(s in noisy_sids for s in sids):
             noisy_exempted_cnt += 1
             continue
+        # 中间夹带 extraction_noisy 桥梁句（如 S25, S26 -> S28 中间 S27 为噪声句），自动豁免防误杀
+        if dtype in ("NON_SEQUITUR", "SCOPE_SHIFT") and len(sids) >= 2:
+            nums = [n for n in (_extract_sent_num(s) for s in sids) if n is not None]
+            if len(nums) >= 2:
+                lo, hi = min(nums), max(nums)
+                if any(f"S{k}" in noisy_sids for k in range(lo + 1, hi)):
+                    noisy_exempted_cnt += 1
+                    continue
         bid = df.get("block_id") or ""
         sec = section_of(sids[0], bid)
         sev = _DEFECT_SEVERITY[dtype]
@@ -262,12 +283,18 @@ def lint_logic_ir(
         "unexplained_assertion_cnt": counts_by_rule["UNEXPLAINED_ASSERTION"],
         "noisy_sentence_cnt": len(noisy_sids),
         "noisy_exempted_cnt": noisy_exempted_cnt,
+        "column_interleave_suspected": interleave_suspected,
         "validation_warnings_cnt": len(warnings),
     }
+    interleave_note = (
+        "（注：检测到输入文本疑似存在预提取双栏混排，建议改用原生 PDF 或 --pdf-backend mineru）"
+        if interleave_suspected
+        else ""
+    )
     summary = (
         f"语义逻辑审计 {status}：共检 {total_sents} 句 / {len(ir['blocks'])} 个逻辑块，"
         f"发现 {len(findings)} 项语义缺陷（HIGH={high_count}, MEDIUM={medium_count}），"
-        f"加权缺陷密度 {defect_density_per_100_sents}/100句。"
+        f"加权缺陷密度 {defect_density_per_100_sents}/100句。{interleave_note}"
     )
     return ModuleResult(
         module="logic_ast",
@@ -278,6 +305,7 @@ def lint_logic_ir(
         findings=findings,
         meta={
             "paper_id": ir.get("paper_id", ""),
+            "column_interleave_suspected": interleave_suspected,
             "validation_warnings": warnings,
         },
     )

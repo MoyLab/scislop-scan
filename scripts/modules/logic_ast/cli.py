@@ -53,7 +53,12 @@ def format_markdown_report(res: ModuleResult) -> str:
 
 
 def _cmd_slice(args: argparse.Namespace) -> int:
-    ctx = DocumentContext.from_path(args.input, paper_id=args.paper_id or "")
+    ctx = DocumentContext.from_path(
+        args.input,
+        paper_id=args.paper_id or "",
+        pdf_backend=args.pdf_backend,
+        mineru_cache_dir=args.mineru_cache_dir,
+    )
     packet = slice_paper_for_logic(
         ctx.cleaned_text,
         paper_id=ctx.paper_id,
@@ -62,6 +67,7 @@ def _cmd_slice(args: argparse.Namespace) -> int:
         max_rw=args.max_rw,
         max_total=args.max_total,
     )
+    packet["extractor"] = ctx.meta.get("extractor", "unknown")
     payload = json.dumps(packet, ensure_ascii=False, indent=2)
     if args.out:
         out_p = pathlib.Path(args.out)
@@ -116,6 +122,8 @@ def build_parser() -> argparse.ArgumentParser:
     p_slice.add_argument("--max-intro", type=int, default=55)
     p_slice.add_argument("--max-rw", type=int, default=55)
     p_slice.add_argument("--max-total", type=int, default=120)
+    p_slice.add_argument("--pdf-backend", choices=["local", "auto", "mineru"], default="local")
+    p_slice.add_argument("--mineru-cache-dir", default=None)
 
     p_skel = sub.add_parser("skeleton", help="将 Logic IR 剥离修饰，导出供独立对抗 Verifier 审查的纯命题骨架")
     p_skel.add_argument("logic_ir", help="Logic IR JSON 路径")

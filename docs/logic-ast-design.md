@@ -39,6 +39,7 @@ scripts/
 └── modules/
     ├── __init__.py              # 自动导出并注册全部 6 个内置模块
     ├── base.py                  # DocumentContext / Finding / ModuleResult / BaseModule / MODULE_REGISTRY
+    ├── mineru_extractor.py      # 可选 MinerU (mdize) PDF 插件（SHA-256 缓存 / 轻量免 token API / v4 / 本地回退）
     ├── legacy_adapters.py       # 确定性引擎薄适配器：NDLDModule / ProbeModule / CitationModule
     ├── section_partitioner.py   # 全篇排除式分节器（abstract/introduction/related_work/method/experiments/conclusion）
     ├── logic_ast/               # 可插拔句子级微逻辑审计模块
@@ -79,8 +80,9 @@ agents/
 多栏排版的学术 PDF（及部分预提取纯文本）在跨栏或跨越图注文本框时，会出现句中混入半截另一栏正文或括号未闭合的碎片（例如 `"...question category. how it changes..."`）。如果不加隔离直接交给语义推理模型，模型会如实把排版错序当成作者前后矛盾，导致对正常录用论文产生高危误报。
 
 **解法**：
-1. 在 `base.py` 中实现 `_extract_pdf_via_fitz_columns()`，利用 PyMuPDF 对双栏页面按横跨中线的全宽块纵向切分条带，条带内严格执行“左栏自上而下 → 右栏自上而下”重排，仅当 `fitz` 不可用或抽取为空时回退 `pdftotext`；
-2. 在 `slicer.py` 中通过 `_is_extraction_noisy()` 自动标定句中 `. [a-z]` 拼串、括号差值 `>= 2` 及 OCR 重复连字乱码（`extraction_noisy: true`），并在 `linter.py` 中对命中句强制豁免 `NON_SEQUITUR` 与 `SCOPE_SHIFT` 告警（计入 `noisy_exempted_cnt`）。
+1. 在 `base.py` 中实现 `_extract_pdf_via_fitz_columns()`，利用 PyMuPDF 对双栏页面按横跨中线的全宽块纵向切分条带，条带内严格执行“左栏自上而下 → 右栏自上而下”重排，仅当 `fitz` 不可用或抽取为空时回退 `pdftotext`；同时支持 `--pdf-backend mineru|auto|local` 挂载可选 [`mineru_extractor.py`](../scripts/modules/mineru_extractor.py)（基于 SHA-256 缓存 + 免 token 轻量 API / v4 / 本地回退，还原 Markdown 章节与 HTML 实验表）；
+2. 在 `slicer.py` 中通过 `_is_extraction_noisy()` 自动标定句中 `. [a-z]` 拼串、括号差值 `>= 2` 及 OCR 重复连字乱码（`extraction_noisy: true`），并兼容剥离 MinerU Markdown 标题/图片占位/HTML 表格标签，避免表格碎片污染句子切片；
+3. 针对**无 MinerU 的预提取 `.txt` 混排防护**，`slicer.py` 新增 `_detect_column_interleave_risk()` 检测高占比噪句叠加断字连字符/粘连标题（`column_interleave_suspected`），并在 `linter.py` 中同时执行两项护栏：(a) 跨越 `extraction_noisy` 桥梁句的相邻跳跃告警自动豁免；(b) `column_interleave_suspected=true` 时，豁免涉及含噪逻辑块的块间 `logic_leap` / `scope_shift` 告警并附注切换提示。
 
 ### 教训二：把“梳理结构”与“逻辑挑错”混在同一次生成里，会触发 LLM 的“老好人效应”
 当同一个子代理直接阅读英文原论文并同时完成“归纳逻辑块”与“标注逻辑缺陷”时，流畅自然的英文学术句式会显著诱导模型替作者**自行脑补缺失前提（Charity Filling）**：即便底层抽取到的 `BasicBlock` 已经清楚暴露了前句未提某指标、下句突兀跳跃，模型在一次生成内仍往往顺手把跳转标成 `smooth`。
@@ -217,6 +219,6 @@ python3 scripts/modules/claim_evidence/cli.py verify /tmp/claim_slice.json --aud
 
 ## 8. 已知能力边界与后续演进方向
 
-1. **表格版面解析边界**：`logic_ast`、`method_grounding` 与 `claim_evidence` 已覆盖从引言微逻辑、方法实现到实验实证的主体链条，但纯文本流对多栏嵌套复杂实验表的还原仍有上限。当前通过 `table_noisy_skip` 保护机制阻断“因表格文本碎裂引起的误判”，极端关键表格仍建议配合主报告视觉核验或 `STAT_INCONSISTENCY` 共同复核。
+1. **表格版面解析边界**：`logic_ast`、`method_grounding` 与 `claim_evidence` 已覆盖从引言微逻辑、方法实现到实验实证的主体链条，默认 `local` 后端以零外网依赖优先运行并由 `table_noisy_skip` 与 `.txt` 双栏穿插保护兜底防误杀；当面对多栏嵌套复杂实验表或公式密集 PDF 时，可在提取子命令追加 `--pdf-backend mineru`（或 `auto`，默认走免 token 轻量接口，<=10MB/<=20页）获得完整 Markdown 章节树与 `<table>` 结构化表格；极端关键表格仍建议配合主报告视觉核验或 `STAT_INCONSISTENCY` 共同复核。
 2. **伪装型 AI 稿件的协同识别**：部分高级大模型端到端生成的论文在表面论证与结构组织上具备较高完备度，三类结构性深度模块可能均判定 `OK`，此时仍由 `NDLD v0.6` 与参考文献核验模块负责识别其行文套路或引用真伪。
 3. **平滑扩展能力**：依托 `BaseModule` 与 `MODULE_REGISTRY` 的注册机制，后续仍可复用 `DocumentContext` 与 `ModuleResult` 接入图表图文一致等专精诊断模块，而无需改动现有核心模块与主评分基准。

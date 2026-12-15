@@ -104,3 +104,5 @@ python3 scripts/scan.py <pdf_or_dir> --no-cite --json
   1. 运行 `python3 scripts/modules/claim_evidence/cli.py extract <pdf> --out /tmp/claim_slice.json` 配对抽取 `Abstract / Introduction` 断言与 `Experiments` 上下文；
   2. 启动只读子代理读取 `agents/claim-evidence-auditor.md` 与 `/tmp/claim_slice.json` 输出 `/tmp/claim_audit.json`；
   3. 运行 `python3 scripts/modules/claim_evidence/cli.py verify /tmp/claim_slice.json --audit /tmp/claim_audit.json --md` 生成报告（用毕清理 `/tmp/` 临时文件）。
+
+> **可选 MinerU 高精提取后端**：上述 `logic_ast slice`、`method_grounding extract` 与 `claim_evidence extract` 默认 `--pdf-backend local`（纯本地 PyMuPDF / pdftotext + 纯 `.txt` 双栏穿插保护，零外网调用）；遇到公式密集或实验表格双栏碎裂的 PDF（<=10MB 且 <=20 页可免 token 走轻量接口），可追加 `--pdf-backend mineru`（或 `--pdf-backend auto` 配合 `--mineru-cache-dir` 开启 SHA-256 缓存）获取结构化 Markdown 与 HTML 表格。

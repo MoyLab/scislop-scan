@@ -129,7 +129,11 @@ def _extract_pdf_via_fitz_columns(pdf_path: str) -> Optional[str]:
         return None
 
 
-def extract_text_from_file(path: str) -> tuple[str, str]:
+def extract_text_from_file(
+    path: str,
+    pdf_backend: Optional[str] = None,
+    mineru_cache_dir: Optional[str] = None,
+) -> tuple[str, str]:
     """从 .pdf / .txt / .md 文件提取原始文本，返回 (raw_text, extractor_name)."""
     p = pathlib.Path(path)
     if not p.is_file():
@@ -140,6 +144,26 @@ def extract_text_from_file(path: str) -> tuple[str, str]:
         return p.read_text(encoding="utf-8", errors="ignore"), f"text:{suffix.lstrip('.')}"
 
     if suffix == ".pdf":
+        eff_backend = pdf_backend
+        if not eff_backend:
+            eff_backend = "auto" if os.environ.get("SCISLOP_USE_MINERU") == "1" else "local"
+
+        if eff_backend == "mineru":
+            from mineru_extractor import extract_pdf_via_mineru
+
+            txt = extract_pdf_via_mineru(str(p), cache_dir=mineru_cache_dir)
+            return txt, "mineru"
+
+        if eff_backend == "auto":
+            try:
+                from mineru_extractor import extract_pdf_via_mineru
+
+                txt = extract_pdf_via_mineru(str(p), cache_dir=mineru_cache_dir)
+                if txt and txt.strip():
+                    return txt, "mineru"
+            except Exception:
+                pass
+
         # 优先 PyMuPDF 双栏感知物理阅读顺序抽取，未安装或为空时回退系统 pdftotext
         txt = _extract_pdf_via_fitz_columns(str(p))
         if txt is not None:
@@ -177,9 +201,15 @@ class DocumentContext:
         paper_id: str = "",
         paper_type: str = "auto",
         meta: Optional[Dict[str, Any]] = None,
+        pdf_backend: Optional[str] = None,
+        mineru_cache_dir: Optional[str] = None,
     ) -> "DocumentContext":
         """从 PDF/TXT/MD 路径构建 DocumentContext."""
-        raw_text, extractor = extract_text_from_file(path)
+        raw_text, extractor = extract_text_from_file(
+            path,
+            pdf_backend=pdf_backend,
+            mineru_cache_dir=mineru_cache_dir,
+        )
         merged_meta = dict(meta or {})
         merged_meta.setdefault("extractor", extractor)
         merged_meta.setdefault("filename", os.path.basename(path))

@@ -186,6 +186,29 @@ class ClaimEvidenceTests(unittest.TestCase):
             }), encoding="utf-8")
             self.assertEqual(claim_cli(["verify", str(au_p), "--slice", str(sl_p), "--md"]), 0)
 
+    def test_partition_paper_sections_handles_mineru_markdown_headings(self):
+        md_paper = """
+# Abstract
+We present DeltaGuard which reduces latency by 25% over baseline V0.
+
+## 1 Introduction
+Prior schedulers drop packets. We introduce PriorityQueue PQ with threshold alpha.
+
+# 3 Method
+The scheduler defines priority PQ(x) = w * x - alpha across active channels.
+
+# 4 Experiments
+<table><tr><td>Method</td><td>Latency</td></tr><tr><td>DeltaGuard</td><td>12.4ms</td></tr></table>
+
+# References
+Doe et al. 2025. Excluded Reference.
+"""
+        parts = partition_paper_sections(md_paper)
+        self.assertIn("DeltaGuard", parts["sections"]["abstract"])
+        self.assertIn("PQ(x)", parts["sections"]["method"])
+        self.assertIn("12.4ms", parts["sections"]["experiments"])
+        self.assertNotIn("Excluded Reference", parts["sections"]["experiments"])
+
 
 if __name__ == "__main__":
     unittest.main()

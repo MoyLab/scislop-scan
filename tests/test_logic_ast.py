@@ -4,17 +4,29 @@
     python3 -m unittest discover -s tests -v
 """
 
+import hashlib
+import io
 import json
 import pathlib
 import sys
 import tempfile
 import unittest
+from unittest import mock
 
 SCRIPTS_MODULES = pathlib.Path(__file__).resolve().parent.parent / "scripts" / "modules"
 if str(SCRIPTS_MODULES) not in sys.path:
     sys.path.insert(0, str(SCRIPTS_MODULES))
 
-from base import MODULE_REGISTRY, BaseModule, DocumentContext, Finding, ModuleResult, get_module  # noqa: E402
+from base import (  # noqa: E402
+    MODULE_REGISTRY,
+    BaseModule,
+    DocumentContext,
+    Finding,
+    ModuleResult,
+    extract_text_from_file,
+    get_module,
+)
+import mineru_extractor  # noqa: E402
 import legacy_adapters  # noqa: E402, F401
 from logic_ast import (  # noqa: E402
     LogicASTModule,
@@ -543,6 +555,175 @@ class SchemaAndLinterTests(unittest.TestCase):
         self.assertEqual(probe_mod.run(DocumentContext(paper_id="no_file")).status, "SKIPPED")
         cite_mod = get_module("citation")
         self.assertEqual(cite_mod.run(DocumentContext(paper_id="empty_cite", raw_text="")).status, "SKIPPED")
+
+    def test_mineru_agent_pipeline_cache_and_auto_fallback(self):
+        with tempfile.TemporaryDirectory() as td:
+            td_p = pathlib.Path(td)
+            pdf_p = td_p / "paper.pdf"
+            cache_dir = td_p / "cache"
+            pdf_bytes = b"%PDF-1.4\n1 0 obj\n<<>>\nendobj\ntrailer\n<<>>\n%%EOF\n"
+            pdf_p.write_bytes(pdf_bytes)
+            md_body = "# Abstract\n\nThis method uses neural symbolic verification.\n"
+
+            class _FakeResp:
+                def __init__(self, payload: bytes, status: int = 200):
+                    self._payload = payload
+                    self.status = status
+
+                def read(self) -> bytes:
+                    return self._payload
+
+                def __enter__(self):
+                    return self
+
+                def __exit__(self, exc_type, exc, tb):
+                    return False
+
+            calls = []
+
+            def _fake_put(upload_url, data, timeout=120):
+                calls.append(("PUT", upload_url))
+                self.assertEqual(upload_url, "https://upload.test/put")
+                self.assertEqual(data, pdf_bytes)
+
+            def _fake_urlopen(req, timeout=60):
+                url = req.full_url
+                method = req.get_method()
+                calls.append((method, url))
+                if url.endswith("/api/v1/agent/parse/file"):
+                    return _FakeResp(json.dumps({"code": 0, "data": {"task_id": "t1", "file_url": "https://upload.test/put"}}).encode())
+                if url.endswith("/api/v1/agent/parse/t1"):
+                    return _FakeResp(json.dumps({"code": 0, "data": {"state": "done", "markdown_url": "https://cdn.test/res.md"}}).encode())
+                if url == "https://cdn.test/res.md":
+                    return _FakeResp(md_body.encode("utf-8"))
+                raise AssertionError(f"Unexpected URL: {method} {url}")
+
+            with mock.patch("urllib.request.urlopen", side_effect=_fake_urlopen), \
+                 mock.patch.object(mineru_extractor, "_http_put_binary", side_effect=_fake_put):
+                out1, ext1 = extract_text_from_file(str(pdf_p), pdf_backend="mineru", mineru_cache_dir=str(cache_dir))
+            self.assertEqual(ext1, "mineru")
+            self.assertIn("neural symbolic verification", out1)
+            self.assertEqual(len(calls), 4)
+
+            digest = hashlib.sha256(pdf_bytes).hexdigest()
+            self.assertTrue((cache_dir / f"{digest}.md").is_file())
+
+            # Second read hits SHA-256 cache without network calls
+            with mock.patch("urllib.request.urlopen", side_effect=AssertionError("should not call network on cache hit")):
+                out2, ext2 = extract_text_from_file(str(pdf_p), pdf_backend="mineru", mineru_cache_dir=str(cache_dir))
+            self.assertEqual(out2, out1)
+            self.assertEqual(ext2, "mineru")
+
+            # auto mode falls back cleanly to local PyMuPDF when MinerU fails
+            with mock.patch.object(mineru_extractor, "extract_pdf_via_mineru", side_effect=RuntimeError("network down")), \
+                 mock.patch("base._extract_pdf_via_fitz_columns", return_value="Local column fallback text"):
+                out3, ext3 = extract_text_from_file(str(pdf_p), pdf_backend="auto")
+            self.assertEqual(ext3, "pymupdf:columns")
+            self.assertEqual(out3, "Local column fallback text")
+
+    def test_markdown_heading_image_and_table_stripping(self):
+        md_doc = """
+# Title of Paper
+
+# Abstract
+
+Large language models struggle with multi-step reasoning under noisy tool output.
+We propose a deterministic verifier that checks state transitions cleanly.
+
+# 1 Introduction
+
+![](images/pipeline_fig1.png)
+
+Existing approaches omit explicit precondition checks during agent synthesis.
+
+<table><tr><td>Model</td><td>Acc</td></tr><tr><td>Ours</td><td>91.2</td></tr></table>
+
+Therefore, we formalize state invariants over execution traces in every step.
+
+# 3 Method
+
+The invariant checker compiles transition guards directly into boolean predicates.
+
+# References
+
+Smith, J. 2024. Fake Reference Should Not Appear.
+"""
+        sl = slice_paper_for_logic(md_doc, paper_id="MD_DEMO")
+        self.assertEqual(sl["sections_found"], ["abstract", "introduction"])
+        joined = " ".join(s["text"] for s in sl["sentences"])
+        self.assertNotIn("pipeline_fig1", joined)
+        self.assertNotIn("<table>", joined)
+        self.assertNotIn("91.2", joined)
+        self.assertNotIn("invariant checker compiles", joined)
+        self.assertNotIn("Fake Reference", joined)
+
+    def test_column_interleave_risk_and_bridged_noisy_exemption(self):
+        # Mix noisy joins + hyphenated breaks + glued heading `--3 Datasets`
+        interleaved_intro = (
+            "Abstract\n"
+            "This study probes zero-shot detection under challenging prompts.\n\n"
+            "1 Introduction\n"
+            "First clean sentence introduces social media moderation tasks in real deployments.\n"
+            "Broken join here. middle lowercase fragment shows vocabu- lary gap.\n"
+            "Another torn line. fragment breaks across columns with genera- tion issues.\n"
+            "Yet another split. continues with im- plicit toxicity misclassifications.\n"
+            "Fourth split fragment. mentions misclas- sification across implicit datasets.\n"
+            "--3 Datasets and metrics were built with two thousand annotated comments.\n"
+            "Final clean sentence draws strong claims without further justification here.\n"
+        )
+        sl = slice_paper_for_logic(interleaved_intro, paper_id="INTERLEAVE")
+        self.assertTrue(sl["column_interleave_suspected"])
+        self.assertGreaterEqual(sl["noisy_sentence_count"], 4)
+
+        # Build a controlled 5-sent clean packet where S2 is noisy bridge between S1 and S3
+        ctrl_sl = self._make_clean_slice()
+        ctrl_sl["sentences"][2]["extraction_noisy"] = True  # S3 becomes noisy bridge
+        ctrl_sl["column_interleave_suspected"] = True
+        ir = {
+            "paper_id": "ctrl",
+            "blocks": [
+                {
+                    "block_id": "bb0",
+                    "section": "introduction",
+                    "goal": "Context",
+                    "sent_ids": ["S1", "S2", "S3"],
+                    "propositions": [
+                        {"prop_id": "p1", "sent_id": "S1", "scope": "a", "claim": "c1", "depends_on": [], "role": "fact", "info_gain": "new_scope"},
+                        {"prop_id": "p2", "sent_id": "S2", "scope": "a", "claim": "c2", "depends_on": ["p1"], "role": "reason", "info_gain": "new_evidence"},
+                        {"prop_id": "p3", "sent_id": "S3", "scope": "b", "claim": "c3", "depends_on": [], "role": "gap", "info_gain": "new_scope"},
+                    ],
+                },
+                {
+                    "block_id": "bb1",
+                    "section": "introduction",
+                    "goal": "Gap",
+                    "sent_ids": ["S4", "S5"],
+                    "propositions": [
+                        {"prop_id": "p4", "sent_id": "S4", "scope": "a", "claim": "c4", "depends_on": ["p2"], "role": "setup", "info_gain": "new_evidence"},
+                        {"prop_id": "p5", "sent_id": "S5", "scope": "a", "claim": "c5", "depends_on": ["p4"], "role": "goal", "info_gain": "new_evidence"},
+                    ],
+                },
+            ],
+            "transitions": [
+                # bb0 contains S3(noisy) under column_interleave_suspected=True -> exempt
+                {"src_block": "bb0", "dst_block": "bb1", "from_sent": "S2", "to_sent": "S4", "status": "logic_leap", "missing_bridge": "interleaved jump"},
+            ],
+            "semantic_defects": [
+                # Spans across S3 (noisy=True) between S2 and S4 -> exempt
+                {"defect_type": "NON_SEQUITUR", "sent_ids": ["S2", "S4"], "block_id": "bb0", "evidence_span": "jump", "reason": "bridged by noisy S3"},
+            ],
+        }
+        res = lint_logic_ir(ir, slice_packet=ctrl_sl)
+        self.assertEqual(res.status, "OK")
+        self.assertEqual(res.metrics["noisy_exempted_cnt"], 2)
+        self.assertTrue(res.metrics["column_interleave_suspected"])
+
+        # Without interleave/noisy bridge, genuine logic leap still triggers
+        ctrl_sl["sentences"][2]["extraction_noisy"] = False
+        ctrl_sl["column_interleave_suspected"] = False
+        res_real = lint_logic_ir(ir, slice_packet=ctrl_sl)
+        self.assertGreaterEqual(res_real.metrics["high_count"], 1)
+        self.assertEqual(res_real.findings[0].rule_id, "NON_SEQUITUR")
 
 
 if __name__ == "__main__":
