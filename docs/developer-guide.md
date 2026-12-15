@@ -40,14 +40,14 @@
 
 ```mermaid
 flowchart TD
-    PDFIN["批量 / 单篇入口：PDF 路径或目录<br/>(scan.py 不支持 --text-only)"] --> DIS["scan.discover_pdfs()"]
+    PDFIN["批量 / 单篇入口：PDF 路径或目录<br/>(scan.py 默认走第一道防线)"] --> DIS["scan.discover_pdfs()"]
     TXTIN["单模块离线/文本入口：--text-only &lt;txt&gt;<br/>(slop-probe.py / citation-audit.py)"] --> TM
     TXTIN --> PAR
 
     DIS --> PRB["slop-probe.probe_pdf()"]
     DIS --> CEX["citation-audit.extract_pdf_text()"]
 
-    subgraph Offline["离线探测管线 (slop-probe.py + ndld.py)"]
+    subgraph Offline["第一道防线 · 离线探测管线 (slop-probe.py + ndld.py)"]
         PRB --> EXT["Poppler (pdfinfo/pdffonts/pdfimages/pdftotext)<br/>失败时回退 _probe_pdf_with_fitz()"]
         PRB --> SEC["scan_prompt_injection() — 7 维安全门禁"]
         EXT --> TM["text_metrics()"]
@@ -61,11 +61,21 @@ flowchart TD
         PAR --> API["verify_one()：DOI -> arXiv -> Title 级联"]
     end
 
+    subgraph Deep["第二道防线 · 可选深度语义审计层 (v2.0 · scripts/modules/)"]
+        DCTX["base.py: DocumentContext.from_path()<br/>(local PyMuPDF / 可选 mineru_extractor)"] --> PART["section_partitioner.py<br/>6 槽位全篇分节 + .txt 双栏混排检测"]
+        PART --> LAST["logic_ast (slicer / parser / verifier / linter)"]
+        PART --> MG["method_grounding (extractor / auditor / verifier)"]
+        PART --> CE["claim_evidence (extractor / auditor / verifier)"]
+    end
+
     PRB --> CC["cross_compare() (多稿横向对比)"]
     PRB --> SCP["scan.score_paper()：五维 100 分制 + 四查反证"]
     API --> SCP
     ND --> SCP
-    SCP --> RND["render_markdown() / --json 输出"]
+    SCP --> RND["render_markdown() / --json 输出（不改动 100 分制）"]
+    LAST --> RND
+    MG --> RND
+    CE --> RND
 ```
 
 ### 1.2 四大核心脚本公开接口（Public API Contracts）

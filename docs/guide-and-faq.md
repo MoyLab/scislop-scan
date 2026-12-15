@@ -22,6 +22,21 @@ python3 scripts/citation-audit.py paper.pdf --all --summary
 python3 scripts/citation-audit.py --text-only refs.txt --all --summary
 ```
 
+### 1.2 `v2.0` 深度语义审计模块与可选 MinerU 后端
+
+除了第一道防线之外，`scripts/modules/` 提供三大独立深度审计模块 CLI（均支持 `--pdf-backend {local,auto,mineru}` 与 `--mineru-cache-dir`）：
+
+```bash
+# 1. 句子级微逻辑切片与校验（Abstract / Intro / Related Work）
+python3 scripts/modules/logic_ast/cli.py slice paper.pdf --out /tmp/slice.json
+# 2. Method 承诺落地与符号定义切片（对公式密集 PDF 可切换 mineru 后端）
+python3 scripts/modules/method_grounding/cli.py extract paper.pdf --pdf-backend mineru --mineru-cache-dir /tmp/mcache --out /tmp/method_slice.json
+# 3. 主张-实验表格一致性切片（保留 MinerU HTML <table> 结构，或本地启用 table_noisy_skip 防护）
+python3 scripts/modules/claim_evidence/cli.py extract paper.pdf --pdf-backend mineru --mineru-cache-dir /tmp/mcache --out /tmp/claim_slice.json
+```
+
+> - **MinerU 后端分级策略**：默认 `--pdf-backend local` 纯离线运行（并内置 `.txt` 预提取双栏混排风险保护 `column_interleave_suspected`）；显式开启 `mineru` 或 `auto` 时，对 `<=10MB` 且 `<=20 页` 的 PDF 默认走免 Token 轻量接口并按 SHA-256 落盘缓存；超过 20 页可通过环境变量 `MINERU_API_TOKEN` 走 v4 接口或使用本地 `mineru-kit`。详细两阶段流水线参阅 [模块化与逻辑审计设计文档](./logic-ast-design.md)。
+
 ---
 
 ## 2. OpenAlex API Key 池与 Polite Pool 配置（可选）
@@ -93,9 +108,9 @@ bash get-paper/setup.sh
 
 ```bash
 # 静态语法编译检查
-python3 -m py_compile scripts/*.py
+python3 -m py_compile scripts/*.py scripts/modules/*.py scripts/modules/*/*.py
 
-# 运行全量单元测试（覆盖批处理容错、网络限流不罚分、最低字数门槛、NDLD 引擎等）
+# 运行全量单元测试（覆盖 49 项：批处理容错、限流不罚分、NDLD、logic_ast、MinerU 插件与双栏保护等）
 python3 -m unittest discover -s tests -v
 ```
 
