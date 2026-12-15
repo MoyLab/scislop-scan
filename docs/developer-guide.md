@@ -436,25 +436,43 @@ $$P_{\text{NDLD}} = \text{round}\!\left(1 - (1 - p_{\text{bayes}})(1 - p_3),\; 4
 
 ```text
 scislop-scan/
+├── agents/
+│   ├── scislop-auditor.md       # 视觉/水印/四查隔离校准子代理
+│   ├── logic-parser.md          # logic_ast Frontend：将切片编译为纯命题逻辑块 (BasicBlock)
+│   ├── logic-verifier.md        # logic_ast Verifier：仅审纯命题骨架的独立对抗式审查子代理
+│   ├── method-grounding-auditor.md  # method_grounding 核验子代理：检查 Intro 承诺在 Method 中的落地与符号定义
+│   └── claim-evidence-auditor.md    # claim_evidence 核验子代理：检查 Abstract/Intro 主张与 Experiments 数据支撑
 ├── scripts/
 │   ├── scan.py                  # 主控入口（--paper-type / --max-refs / --all-refs / --no-cite / --workers / --out / --json）
 │   ├── slop-probe.py            # PDF 物理层、安全门禁、PPS 词表、SciSlop 结构与统计探针（支持 --text-only / --summary）
 │   ├── ndld.py                  # NDLD v0.6 文本切分、10+3+2 特征提取、Bounded-LLR 引擎
 │   ├── ndld_model_v06.json      # 冻结模型参数与人类参考基线
 │   ├── citation-audit.py        # OpenAlex / Crossref / arXiv 三源核验器（--text-only / --max-refs / --all / --workers / --summary / --json）
-│   └── tortured_phrases.json    # PPS 高置信机器同义词改写清单
+│   ├── tortured_phrases.json    # PPS 高置信机器同义词改写清单
+│   └── modules/                 # 统一可插拔检测模块层（详见 logic-ast-design.md，共注册 6 个内置模块）
+│       ├── base.py              # DocumentContext / Finding / ModuleResult / BaseModule / MODULE_REGISTRY
+│       ├── legacy_adapters.py   # NDLDModule / ProbeModule / CitationModule 薄适配器
+│       ├── section_partitioner.py   # 全篇排除式分节器（abstract/introduction/related_work/method/experiments/conclusion）
+│       ├── logic_ast/           # 句子级微逻辑审计模块（slicer.py / schema.py / linter.py / cli.py）
+│       ├── method_grounding/    # Method 承诺-实现落地核验模块（extractor.py / verifier.py / cli.py）
+│       └── claim_evidence/      # Claim-to-Experiment 实证闭环核验模块（extractor.py / verifier.py / cli.py）
 ├── references/                  # 评分量表、四查校准指南、报告模板
 ├── docs/
 │   ├── developer-guide.md       # 本文档：工程架构与指标规范手册
+│   ├── logic-ast-design.md      # 模块化架构、logic_ast 微逻辑审计与全篇纵深核验设计文档
 │   ├── benchmark-and-methodology.md  # Benchmark v4、交叉验证与 Pangram 横向评测报告
 │   ├── benchmark_v4_public_manifest.csv  # 公开评测论文溯源清单
 │   └── guide-and-faq.md         # CLI 进阶用法、OpenAlex Key 池配置、get-paper 联动与 FAQ
-└── tests/                       # 纯标准库单元测试套件：
+└── tests/                       # 纯标准库单元测试套件（45 项）：
     ├── test_ndld.py             # NDLD 特征、Bounded-LLR 抗孤立点、Writing Hygiene 回归
     ├── test_scan_scoring.py     # 五维评分地板、--no-cite 线性折算、Render 容错
     ├── test_slop_probe.py       # 批量扫描容错（cross_compare 跳过坏文件）与解析错误分级（classify_level）回归
-    └── test_citation_audit.py   # 引用解析、Key 轮询脱敏、瞬态误差与状态机判定
+    ├── test_citation_audit.py   # 引用解析、Key 轮询脱敏、瞬态误差与状态机判定
+    ├── test_logic_ast.py        # 模块底座、双栏/噪声切片、logic-ir-v0.2 校验、骨架导出与适配器回归
+    └── test_deep_modules.py     # 全篇排除式分节器、method_grounding 符号白名单与 claim_evidence 表格噪声豁免回归
 ```
+
+> **拓展模块设计文档**：关于 `scripts/modules/` 插件契约及 `logic_ast` 两阶段微逻辑审计流水线，请参阅 [模块化架构与 logic_ast 设计文档](./logic-ast-design.md)。
 
 ### 6.2 `scripts/ndld_model_v06.json` 完整 Schema 参考
 

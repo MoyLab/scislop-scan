@@ -88,3 +88,19 @@ python3 scripts/scan.py <pdf_or_dir> --no-cite --json
 **动态联动 `get-paper` 规则**：若需要拉取受付费墙限制的参考文献原文做深入对比，**先检查当前工具可用 skill 列表中是否存在 `get-paper`**：
 - **存在 `get-paper`**：直接调用 `get-paper` 获取目标 DOI / 标题的 PDF 全文核对；
 - **不存在 `get-paper`**：在清单中给出对应 DOI / 公开链接，并提示用户“如需自动拉取 IEEE / ACM / Springer 等数据库全文作深度交叉对比，可按需安装可选工具 [ECNU-literature-quick-access](https://github.com/morningD/ECNU-literature-quick-access)”。
+
+**可选深度微逻辑诊断模块（`logic_ast` 两阶段审计）**：当用户明确要求排查“句子读不懂、逻辑跳步、盲目排比或语义空转”，或针对 `WATCH` / `ALERT` 稿件需要逐句逻辑修改定位时，按以下解耦流水线执行（作为独立诊断板块输出，**不改动原有 100 分制权重**，详见 [docs/logic-ast-design.md](docs/logic-ast-design.md)）：
+1. **双栏切片与排版噪声标定**：运行 `python3 scripts/modules/logic_ast/cli.py slice <pdf> --out /tmp/slice.json` 提取 `Abstract / Introduction / Related Work` 句子 `S1..Sn`；
+2. **Frontend 命题编译**：启动只读子代理读取 `agents/logic-parser.md` 与 `/tmp/slice.json`，剥离修辞并编译为 `BasicBlock + Proposition` JSON（`/tmp/ir.json`）；
+3. **纯命题骨架导出**：运行 `python3 scripts/modules/logic_ast/cli.py skeleton /tmp/ir.json --slice /tmp/slice.json --out /tmp/skel.json`；
+4. **独立对抗 Verifier 审查与静态 Linter**：启动另一只读子代理读取 `agents/logic-verifier.md` 与 `/tmp/skel.json` 输出审查补丁 `/tmp/patch.json`，最后执行 `python3 scripts/modules/logic_ast/cli.py lint /tmp/ir.json --slice /tmp/slice.json --patch /tmp/patch.json --md` 生成带句号定位的微逻辑问题清单（用毕清理 `/tmp/` 临时文件）。
+
+**可选全篇纵深语义核验模块（`method_grounding` & `claim_evidence`）**：当需进一步排查“引言承诺的组件在方法节未落地 / 符号未定义”或“摘要与引言的定量/消融主张缺乏实验支撑或与表格矛盾”时，按独立诊断模块执行（**同样不改动原有 100 分制权重**）：
+- **方法承诺落地核验（`method_grounding`）**：
+  1. 运行 `python3 scripts/modules/method_grounding/cli.py extract <pdf> --out /tmp/method_slice.json` 配对抽取 `Introduction` 承诺与 `Method` 上下文；
+  2. 启动只读子代理读取 `agents/method-grounding-auditor.md` 与 `/tmp/method_slice.json` 输出 `/tmp/method_audit.json`；
+  3. 运行 `python3 scripts/modules/method_grounding/cli.py verify /tmp/method_slice.json --audit /tmp/method_audit.json --md` 生成报告。
+- **主张-实验实证核验（`claim_evidence`）**：
+  1. 运行 `python3 scripts/modules/claim_evidence/cli.py extract <pdf> --out /tmp/claim_slice.json` 配对抽取 `Abstract / Introduction` 断言与 `Experiments` 上下文；
+  2. 启动只读子代理读取 `agents/claim-evidence-auditor.md` 与 `/tmp/claim_slice.json` 输出 `/tmp/claim_audit.json`；
+  3. 运行 `python3 scripts/modules/claim_evidence/cli.py verify /tmp/claim_slice.json --audit /tmp/claim_audit.json --md` 生成报告（用毕清理 `/tmp/` 临时文件）。

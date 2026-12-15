@@ -35,6 +35,7 @@ When advising graduate students, pre-screening group-meeting drafts, or running 
 - 🛡️ **Pre-Scoring Security Gate (Independent of Total Score)**: Detects hidden white text, tiny prompts, off-page coordinates, zero-width steganography, non-OCR invisible layers, and PDF metadata injections. Any hit immediately triggers a high-risk security alert, with built-in exemptions for pure-black vector diagram labels and full-page scanned OCR layers.
 - ⚖️ **Strict Dual-Track Decoupling (Empirical 60 / Prose 40)**: A draft with solid experiments and heavy LLM grammar polishing keeps its empirical score high and receives a targeted style-revision notice—never conflating prose polishing with data fabrication.
 - 🧠 **Explainable Offline Narrative Discourse Engine (NDLD)**: Goes beyond buzzword counting with **7 drift-resistant narrative/rhetorical signals** paired with **3 human scholarly protective signals** (inline technical asides, sentence-length variation, and first-person agency) inside a truncated Bayesian scoring model, backed by a dangling-reference safety net (e.g., bare `"This shows..."`) and zero-penalty writing-hygiene checks (repeated in-body acronym definitions & filler phrasing).
+- 🧩 **Optional Deep Logic & Empirical Audit Modules (Skill / CLI)**: Beyond fast local statistics, decoupled read-only subagent pipelines audit the full argument chain—stripping prose polish into proposition blocks to catch sentence-level logical leaps, ungrounded critique targets, subtle scope shifts, tautological restatements, and ungrounded parallel lists, while cross-checking whether promised method components and symbols are actually grounded and whether abstract/intro claims align with experimental and ablation results (with built-in exemptions for PDF column/table extraction noise).
 - 🔢 **Statistical Recomputation & 3-Source Citation Verification**: Recomputes $t / F / \chi^2 / r / d_z$ test p-values and checks mean-decimal granularity (GRIM); verifies references concurrently via an **OpenAlex + Crossref + arXiv** cascade, isolating rate limits or timeouts as pending rather than penalizing them as fake references.
 - 🔒 **Zero-Dependency Standard Library Core · CLI + Agent Skill**: Runs with Python 3.9+ stdlib alone; works either as a batch CLI tool or as a conversational **Agent Skill** inside AI coding/research assistants.
 - 📋 **Four-Point Anti-False-Positive Checks**: Balances automated flags with statistical consistency, negative/null results, honest limitations, and reference activity checks to curb false alarms.
@@ -219,6 +220,7 @@ Tested with default settings (up to 25 citations checked per manuscript; Sample 
   - [Public Provenance Manifest](./docs/benchmark_v4_public_manifest.csv) — 1,212 public-source records (split, dataset, URLs, label basis)
 - **🛠️ Developers & Model Contributors**:
   - [Developer Reference Manual](./docs/developer-guide.md) — Public module contracts, 4-stream text slicing, complete feature spec cards, probabilistic math, reproducible worked example & extension checklist (in Chinese)
+  - [Modular Architecture, Micro-Logic & Deep Cross-Section Audit Design](./docs/logic-ast-design.md) — Decoupled two-stage proposition-block compilation, method grounding, claim-evidence verification & PDF noise exemption (in Chinese)
 
 <details>
 <summary>Click to expand repository structure & acknowledgements</summary>
@@ -226,22 +228,24 @@ Tested with default settings (up to 25 citations checked per manuscript; Sample 
 ```text
 scislop-scan/
 ├── SKILL.md                             # 5-phase Agent Skill specification
-├── agents/scislop-auditor.md            # Isolated read-only deep-audit subagent
+├── agents/                              # Read-only auditor, logic_ast & deep cross-section audit subagents
 ├── scripts/
 │   ├── scan.py                          # Main entrypoint: probes + citations + scoring + report
 │   ├── slop-probe.py                    # Physical PDF, Security Gate, PPS, SciSlop & stat probes
 │   ├── ndld.py                          # NDLD v0.6 truncated-Bayes discourse engine & writing checks
 │   ├── ndld_model_v06.json              # Frozen KDE parameters trained on multi-venue CS split
 │   ├── citation-audit.py                # OpenAlex / Crossref / arXiv verification engine
-│   └── tortured_phrases.json            # Curated PPS tortured-phrases dictionary
+│   ├── tortured_phrases.json            # Curated PPS tortured-phrases dictionary
+│   └── modules/                         # Pluggable module contracts, full-paper partitioner & 3 deep audit modules (6 built-ins)
 ├── references/                          # Rubric, report template & indicator guide
 ├── docs/
 │   ├── developer-guide.md               # Engineering architecture & metric reference
+│   ├── logic-ast-design.md              # Modular architecture, micro-logic & deep cross-section audit design doc
 │   ├── benchmark-and-methodology.md     # Benchmark v4, dual CV & Pangram comparison
 │   ├── benchmark_v4_public_manifest.csv # 1,212 public provenance records
 │   └── guide-and-faq.md                 # CLI guide, key pool & FAQ
 ├── assets/logo.svg                      # Swiss Ink Logo
-├── tests/                               # Standard-library unit test suite (29 tests)
+├── tests/                               # Standard-library unit test suite (45 tests)
 ├── install.sh                           # Global symlink installer
 ├── README.md / README_EN.md
 └── LICENSE                              # MulanPSL-2.0
