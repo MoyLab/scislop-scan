@@ -12,7 +12,7 @@ for arg in "$@"; do
     -h|--help)
       echo "用法: ./install.sh [--with-agent]"
       echo "将 $SKILL_NAME 全局软链到 ~/.agents/skills、~/.claude/skills 与 ~/.config/opencode/skills"
-      echo "传入 --with-agent 时同时软链 agents/scislop-auditor.md 到 ~/.claude/agents/"
+      echo "传入 --with-agent 时同时软链 agents/*.md 全部子代理到 ~/.claude/agents/"
       exit 0
       ;;
   esac
@@ -50,7 +50,10 @@ link_target "$SCRIPT_DIR" "$HOME/.claude/skills/$SKILL_NAME"
 link_target "$SCRIPT_DIR" "$HOME/.config/opencode/skills/$SKILL_NAME"
 
 if [ "$WITH_AGENT" -eq 1 ]; then
-  link_target "$SCRIPT_DIR/agents/scislop-auditor.md" "$HOME/.claude/agents/scislop-auditor.md"
+  for agent_file in "$SCRIPT_DIR"/agents/*.md; do
+    [ -e "$agent_file" ] || continue
+    link_target "$agent_file" "$HOME/.claude/agents/$(basename "$agent_file")"
+  done
 fi
 
 echo ""
