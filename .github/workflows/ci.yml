@@ -24,8 +24,10 @@ jobs:
       - name: Install poppler-utils
         run: sudo apt-get update && sudo apt-get install -y poppler-utils
 
-      - name: Compile scripts
-        run: python -m py_compile scripts/*.py scripts/modules/*.py scripts/modules/*/*.py
+      - name: Compile scripts and tests
+        run: |
+          bash -n install.sh
+          python -m compileall -q scripts tests
 
       - name: CLI smoke (--help)
         run: |

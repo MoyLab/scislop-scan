@@ -474,13 +474,14 @@ scislop-scan/
 │   ├── benchmark-and-methodology.md  # Benchmark v4、交叉验证与 Pangram 横向评测报告
 │   ├── benchmark_v4_public_manifest.csv  # 公开评测论文溯源清单
 │   └── guide-and-faq.md         # CLI 进阶用法、OpenAlex Key 池配置、get-paper 联动与 FAQ
-└── tests/                       # 纯标准库单元测试套件（51 项）：
+└── tests/                       # 纯标准库单元测试与仓库防呆套件：
     ├── test_ndld.py             # NDLD 特征、Bounded-LLR 抗孤立点、Writing Hygiene 回归
-    ├── test_scan_scoring.py     # 五维评分地板、--no-cite 线性折算、Render 容错
+    ├── test_scan_scoring.py     # 五维评分地板、--no-cite 线性折算、Render 容错与合流附表
     ├── test_slop_probe.py       # 批量扫描容错（cross_compare 跳过坏文件）与解析错误分级（classify_level）回归
     ├── test_citation_audit.py   # 引用解析、Key 轮询脱敏、瞬态误差与状态机判定
-    ├── test_logic_ast.py        # 模块底座、双栏/噪声切片、logic-ir-v0.2 校验、骨架导出与适配器回归
-    └── test_deep_modules.py     # 全篇排除式分节器、method_grounding 符号白名单与 claim_evidence 表格噪声豁免回归
+    ├── test_logic_ast.py        # 模块底座、双栏/噪声切片、logic-ir-v0.2 校验、MinerU 插件与双栏保护回归
+    ├── test_deep_modules.py     # 全篇排除式分节器、method_grounding 符号白名单与 claim_evidence 表格噪声豁免回归
+    └── test_repo_hygiene.py     # install.sh 全部子代理软链、全仓 MD 防断链/防锚点漂移、敏感路径脱敏与模块注册校验
 ```
 
 > **拓展模块设计文档**：关于 `scripts/modules/` 插件契约及 `logic_ast` 两阶段微逻辑审计流水线，请参阅 [模块化架构与 logic_ast 设计文档](./logic-ast-design.md)。

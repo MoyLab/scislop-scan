@@ -109,10 +109,10 @@ bash get-paper/setup.sh
 项目内置纯 Python 标准库回归测试（无需联网，也不依赖真实论文 PDF）：
 
 ```bash
-# 静态语法编译检查
-python3 -m py_compile scripts/*.py scripts/modules/*.py scripts/modules/*/*.py
+# 静态语法编译检查（覆盖 scripts 与 tests 全部目录）
+python3 -m compileall -q scripts tests
 
-# 运行全量单元测试（覆盖 51 项：批处理容错、限流不罚分、NDLD、logic_ast、合流渲染、MinerU 自动裁剪与双栏保护等）
+# 运行全量单元测试（覆盖批处理容错、NDLD、v2 深度模块、MinerU 自动裁剪及仓库防呆自检）
 python3 -m unittest discover -s tests -v
 ```
 

@@ -204,7 +204,7 @@ scislop-scan/
 ├── references/                          # 评分标准、报告模板与指标指引
 ├── docs/                                # 开发者手册、v2 深度设计文档、Benchmark 报告与 FAQ
 ├── assets/logo.svg                      # Swiss Ink Logo
-├── tests/                               # 纯标准库回归单元测试（51 项）
+├── tests/                               # 纯标准库回归与防呆自检套件（CI 自动验证）
 ├── install.sh                           # 全局软链安装脚本
 └── LICENSE                              # MulanPSL-2.0
 ```
@@ -215,4 +215,4 @@ scislop-scan/
 
 ## 参与贡献与许可协议
 
-欢迎提交 Issue 或 Pull Request！新增语言特征前请查阅 [开发者参考手册第 6 章](./docs/developer-guide.md#63-新增或调优特征的四步准入工作流与源码注册清单)，并运行 `python3 -m unittest discover -s tests -v` 确保全部 `51` 项测试通过。本项目基于 [MulanPSL-2.0](./LICENSE) 开源。
+欢迎提交 Issue 或 Pull Request！新增语言特征前请查阅 [开发者参考手册第 6 章](./docs/developer-guide.md#63-新增或调优特征的四步准入工作流与源码注册清单)，并运行 `python3 -m unittest discover -s tests -v` 确保全量测试通过。本项目基于 [MulanPSL-2.0](./LICENSE) 开源。

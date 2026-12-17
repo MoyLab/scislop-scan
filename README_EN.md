@@ -204,7 +204,7 @@ scislop-scan/
 ├── references/                          # Rubric, report template & indicator guide
 ├── docs/                                # Developer reference, v2 deep design doc, benchmarks & FAQ
 ├── assets/logo.svg                      # Swiss Ink Logo
-├── tests/                               # Standard-library unit test suite (51 tests)
+├── tests/                               # Standard-library regression & repo-hygiene test suite (verified by CI)
 ├── install.sh                           # Global symlink installer
 └── LICENSE                              # MulanPSL-2.0
 ```
@@ -215,4 +215,4 @@ scislop-scan/
 
 ## Contributing & License
 
-Issues and Pull Requests are welcome! Before adding features, review [Section 6.3 of the Developer Reference](./docs/developer-guide.md#63-新增或调优特征的四步准入工作流与源码注册清单) and verify all `51` unit tests pass via `python3 -m unittest discover -s tests -v`. Licensed under [MulanPSL-2.0](./LICENSE).
+Issues and Pull Requests are welcome! Before adding features, review [Section 6.3 of the Developer Reference](./docs/developer-guide.md#63-新增或调优特征的四步准入工作流与源码注册清单) and verify all unit tests pass via `python3 -m unittest discover -s tests -v`. Licensed under [MulanPSL-2.0](./LICENSE).
