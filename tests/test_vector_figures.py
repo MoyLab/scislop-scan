@@ -8,6 +8,7 @@ import os
 import tempfile
 import unittest
 from pathlib import Path
+from unittest.mock import patch
 
 SCRIPTS = Path(__file__).resolve().parent.parent / "scripts"
 
@@ -166,6 +167,26 @@ class VectorFigureDetectorTest(unittest.TestCase):
         r = self.vf.detect_vector_figures(str(bad))
         self.assertFalse(r["available"])
         self.assertEqual(r["count"], 0)
+
+    def test_dense_paths_downsampled_without_losing_figure(self):
+        def build(p):
+            for i in range(2500):
+                x = 95 + (i % 80) * 5.0
+                y = 225 + (i // 80) * 9.0
+                s = p.new_shape()
+                s.draw_line((x, y), (x + 3.0, y + 3.0))
+                s.finish(color=(0.1, 0.2, 0.8), width=0.6)
+                s.commit()
+            p.insert_text((90, 540), "Figure 1: Dense scatter plot.", fontsize=10)
+
+        pdf_path = self._pdf("dense.pdf", build)
+        with patch.object(self.vf, "MAX_PATHS_PER_PAGE", 400), \
+             patch.object(self.vf, "_path_features", wraps=self.vf._path_features) as spy:
+            r = self.vf.detect_vector_figures(pdf_path)
+        self.assertLessEqual(spy.call_count, 400)
+        self.assertTrue(r["available"])
+        self.assertEqual(r["count"], 1)
+        self.assertEqual(r["pages"][0]["captions"], ["Figure 1"])
 
 
 if __name__ == "__main__":

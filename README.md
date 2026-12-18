@@ -10,7 +10,7 @@
 
 [![CI](https://github.com/MoyLab/scislop-scan/actions/workflows/ci.yml/badge.svg)](https://github.com/MoyLab/scislop-scan/actions/workflows/ci.yml)
 [![License: MulanPSL-2.0](https://img.shields.io/badge/License-MulanPSL--2.0-blue.svg)](./LICENSE)
-[![Release](https://img.shields.io/badge/Release-v2.1.1-blue.svg)](https://github.com/MoyLab/scislop-scan/releases)
+[![Release](https://img.shields.io/badge/Release-v2.1.2-blue.svg)](https://github.com/MoyLab/scislop-scan/releases)
 
 [核心亮点](#核心亮点与边界) · [30 秒上手](#30-秒快速上手) · [报告效果](#报告输出效果一览) · [工作原理](#工作原理与评估体系) · [评测对比](#评测结果与横向对比) · [文档导航](#文档导航按角色快速直达)
 

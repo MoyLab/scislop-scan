@@ -46,6 +46,7 @@ MIN_GEOM_CURVES = 2
 MIN_GEOM_DIAGS = 4
 MIN_GEOM_W = 40.0
 MIN_GEOM_H = 25.0
+MAX_PATHS_PER_PAGE = 15000  # 单页 drawing path 超限时等步长抽样，防止巨型散点图/地图拖慢批扫
 
 
 def _load_fitz():
@@ -181,6 +182,12 @@ def _analyse_page(page: Any, fitz: Any, debug: bool = False) -> List[Dict[str, A
             paths = page.get_drawings()
         except Exception:
             return []
+    raw_path_count = len(paths)
+    if raw_path_count > MAX_PATHS_PER_PAGE:
+        step = max(2, (raw_path_count + MAX_PATHS_PER_PAGE - 1) // MAX_PATHS_PER_PAGE)
+        paths = paths[::step]
+        if debug:
+            print(f"  page {page.number + 1}: downsampled paths {raw_path_count} -> {len(paths)} (step={step})")
     objs = [f for f in (_path_features(d, pr, fitz) for d in paths) if f]
     if not objs:
         return []
