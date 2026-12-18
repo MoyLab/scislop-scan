@@ -362,6 +362,76 @@ class NdldExplainableTest(unittest.TestCase):
         self.assertLessEqual(llrs.get("body_part_tail_k", 0.0), 1.0501)
         self.assertLessEqual(llrs.get("prose_colon_k", 0.0), 1.1501)
 
+    def test_rhetorical_hygiene_zero_penalty(self):
+        # 干净人类论文不应触发宏大修辞与系动词回避自查
+        res_clean = ndld.analyze_narrative_discourse(HUMAN_TEXT)
+        rhet_clean = res_clean["rhetorical_hygiene"]
+        self.assertFalse(rhet_clean["inflated_significance"]["flagged"])
+        self.assertFalse(rhet_clean["copula_avoidance"]["flagged"])
+
+        # 构造宏大意义修辞 + 系动词回避密集段落
+        filler = " ".join(["Distributed gradient updates preserve training stability across multi-node clusters."] * 28)
+        rhet_txt = (
+            "Abstract\n"
+            "This study marks a paradigm shift and serves as a foundational anchor for distributed optimization, "
+            "paving the way for scalable workflows and setting the stage for broader implications.\n\n"
+            "1. Introduction\n"
+            "Our gradient scheduler acts as a unifying layer and stands as a practical alternative for large runs. "
+            "The trace buffer boasts a lightweight design and constitutes a crucial safeguard for convergence, "
+            "which underscores the importance of adaptive precision allocation.\n"
+            + filler
+        )
+        res_rhet = ndld.analyze_narrative_discourse(rhet_txt)
+        self.assertFalse(res_rhet["skipped"])
+        rhet = res_rhet["rhetorical_hygiene"]
+        self.assertTrue(rhet["inflated_significance"]["flagged"])
+        self.assertGreaterEqual(rhet["inflated_significance"]["count"], 4)
+        self.assertTrue(rhet["inflated_significance"]["snippets"])
+        self.assertTrue(rhet["copula_avoidance"]["flagged"])
+        self.assertGreaterEqual(rhet["copula_avoidance"]["count"], 5)
+        self.assertTrue(rhet["copula_avoidance"]["snippets"])
+
+        # 验证写入 Writing Hygiene 报告且对 score_paper 总分严格零影响
+        def _make_probe(nd_payload):
+            return {
+                "path": "rhet_hygiene.pdf",
+                "pdfinfo": {"Pages": "8", "Producer": "LaTeX"},
+                "bitmap_count": 3,
+                "fonts": ["AAAAAA+CM"],
+                "font_count": 1,
+                "errors": [],
+                "prompt_injection": {"has_alert": False},
+                "text_metrics": {
+                    "word_count": 4000, "distinct_figures": 4, "plus_minus_count": 5, "std_mentions": 2,
+                    "ci_mentions": 0, "seeds_mentions": 3, "qualitative_mentions": 1, "ref_count_est": 25,
+                    "abstract_num_count": 2, "tortured_phrases": {"count": 0, "hits": []},
+                    "prose_slop": {"signals": []},
+                    "stat_consistency": {"checked": 0, "consistent": 0, "inconsistent": 0},
+                    "scislop_struct": {"section_count": 6, "macro_redundancy": 0.1, "endophoric_ref_per_1k": 5.0, "orphan_section_ratio": 0.1, "citation_isolation_ratio": 0.2},
+                    "stopword_ratio": 0.32, "long_word_ratio": 0.15, "first_person_per_1k": 10.0,
+                    "narrative_ndld": nd_payload,
+                },
+                "quick_flags": [],
+            }
+
+        nd_with_rhet = dict(res_clean)
+        nd_with_rhet["rhetorical_hygiene"] = rhet
+        sc_base = scan.score_paper(_make_probe(res_clean), cite_res=None, paper_type="auto")
+        sc_rhet = scan.score_paper(_make_probe(nd_with_rhet), cite_res=None, paper_type="auto")
+        self.assertEqual(sc_base["total_score"], sc_rhet["total_score"])
+        self.assertEqual(sc_base["risk_level"], sc_rhet["risk_level"])
+
+        md = scan.render_markdown({
+            "generated_at": "2026-12-18T15:50:00",
+            "paper_type": "auto",
+            "cite_mode_desc": "离线跳过",
+            "cross_paper": None,
+            "papers": [sc_rhet],
+        })
+        self.assertIn("写作规范自查（Writing Hygiene · 不扣分）", md)
+        self.assertIn("宏大意义修辞偏多", md)
+        self.assertIn("系动词回避表达偏密", md)
+
 
 if __name__ == "__main__":
     unittest.main()

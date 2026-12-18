@@ -23,6 +23,8 @@ _DEFECT_SEVERITY = {
     "TAUTOLOGY": "MEDIUM",
     "BOGUS_PARALLELISM": "MEDIUM",
     "UNEXPLAINED_ASSERTION": "MEDIUM",
+    "SYNONYM_CYCLING": "LOW",
+    "FRAGMENTED_HEADER": "LOW",
 }
 
 _DEFECT_SUGGESTIONS = {
@@ -32,6 +34,8 @@ _DEFECT_SUGGESTIONS = {
     "TAUTOLOGY": "合并或删去换词复述的空转句，改为补充具体机制、定量边界或实例展开。",
     "BOGUS_PARALLELISM": "拆解维度混杂或强行凑数的并列句，区分主次并核实每一项与上下文的真实联系。",
     "UNEXPLAINED_ASSERTION": "将该抽象断语展开为具体的机制说明、理论条件或实证依据，避免口号式跳接。",
+    "SYNONYM_CYCLING": "统一本文方法或核心模块的指称术语（如固定使用专属简称），避免在相邻句中轮换使用 framework / paradigm / architecture / pipeline / mechanism 等泛化词造成指代模糊。",
+    "FRAGMENTED_HEADER": "删去小节或段落开头复述标题重要性的空洞废话首句，直接切入具体定义、机制设定、公式或实验结论。",
 }
 
 
@@ -281,6 +285,8 @@ def lint_logic_ir(
         "bogus_parallelism_cnt": counts_by_rule["BOGUS_PARALLELISM"],
         "unintroduced_concept_cnt": counts_by_rule["UNINTRODUCED_CONCEPT"],
         "unexplained_assertion_cnt": counts_by_rule["UNEXPLAINED_ASSERTION"],
+        "synonym_cycling_cnt": counts_by_rule["SYNONYM_CYCLING"],
+        "fragmented_header_cnt": counts_by_rule["FRAGMENTED_HEADER"],
         "noisy_sentence_cnt": len(noisy_sids),
         "noisy_exempted_cnt": noisy_exempted_cnt,
         "column_interleave_suspected": interleave_suspected,
@@ -291,9 +297,10 @@ def lint_logic_ir(
         if interleave_suspected
         else ""
     )
+    low_part = f", LOW={low_count}" if low_count > 0 else ""
     summary = (
         f"语义逻辑审计 {status}：共检 {total_sents} 句 / {len(ir['blocks'])} 个逻辑块，"
-        f"发现 {len(findings)} 项语义缺陷（HIGH={high_count}, MEDIUM={medium_count}），"
+        f"发现 {len(findings)} 项语义缺陷（HIGH={high_count}, MEDIUM={medium_count}{low_part}），"
         f"加权缺陷密度 {defect_density_per_100_sents}/100句。{interleave_note}"
     )
     return ModuleResult(

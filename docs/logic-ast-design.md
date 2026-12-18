@@ -1,6 +1,6 @@
 # `scislop-scan` 模块化架构与 `logic_ast` 语义微逻辑审计设计文档
 
-> **版本基线**：`scislop-scan` `v2.1.0` · `scripts/modules/` 底座 `v0.1.0` · `logic_ast` 切片 `logic-slice-v0.1` / 逻辑 IR `logic-ir-v0.2` / 骨架 `logic-skeleton-v0.1` / Verifier `0.2.1` · `method_grounding` `method-slice-v0.3` / `0.3.0` · `claim_evidence` `claim-slice-v0.1` / `0.1.0` · `math_fingerprint` 7 信号双共振探针
+> **版本基线**：`scislop-scan` `v2.1.1` · `scripts/modules/` 底座 `v0.1.0` · `logic_ast` 切片 `logic-slice-v0.1` / 逻辑 IR `logic-ir-v0.2` / 骨架 `logic-skeleton-v0.1` / Verifier `0.2.1` · `method_grounding` `method-slice-v0.3` / `0.3.0` · `claim_evidence` `claim-slice-v0.1` / `0.1.0` · `math_fingerprint` 7 信号双共振探针
 > **适用对象**：希望理解模块划分原理、扩展新检测器或复盘跨章节深度语义审计演进路径的开发者与研究者。
 
 ---
@@ -139,7 +139,7 @@ flowchart TD
 
 ## 5. 纯语义缺陷类型与评分规范
 
-与 `NDLD v0.6` 基于词法分布计算概率不同，`logic_ast` 聚焦于 **6 类纯语义微逻辑病灶**：
+与 `NDLD v0.6` 基于词法分布计算概率不同，`logic_ast` 聚焦于 **6 类核心语义微逻辑病灶 + 2 类 `LOW` 权重低级写作防线**（`v2.1.1` 新增，30 篇全 PDF 分层盲测中 15 篇人类含 `HardNeg` 保持 `0.0%` 误报，在 `AI_Scientist` / `AgentLab` 模板生成论文上联合检出 **`5/6 (83.3%)`**）：
 
 | 缺陷类型 (`rule_id`) | 严重度 (权重) | 触发条件与语义核查焦点 | 常见豁免边界 |
 |---|---:|---|---|
@@ -149,6 +149,8 @@ flowchart TD
 | `TAUTOLOGY` | `MEDIUM` (2 分) | 剥离修辞后后句仅是对前文已陈述命题的同义复述（含 `info_gain == "restate"`），零信息增量 | `abstract` 高度概括章节豁免 |
 | `BOGUS_PARALLELISM` | `MEDIUM` (2 分) | 句内并列 `>=3` 项时硬塞前文无铺垫、维度错乱的凑数项（含 `parallel_grounded == false`），或连篇异构文献无对比平铺罗列 | 正常同质实验基线或数据集举例放行 |
 | `UNEXPLAINED_ASSERTION` | `MEDIUM` (2 分) | 在需要机制阐述的节点以纯口号式抽象短断语替代论证（含 `info_gain == "slogan_only"`） | `abstract` 高度概括章节豁免 |
+| `SYNONYM_CYCLING` | `LOW` (1 分) | 相邻/邻近句反复轮换 `>= 3` 个不同泛化名词（`framework / paradigm / architecture / pipeline / mechanism / system / approach` 等）指代同一个本文方法致指代模糊 | 区分层级子组件、区分他人与本文工作、或正常领域术语并用豁免 |
+| `FRAGMENTED_HEADER` | `LOW` (1 分) | 存在 `>= 2` 处小节标题紧跟的首句仅空洞复述标题或抛出零信息常识重要性格言 | 第 2 句立刻切入数据集/定义/公式/参数，或全篇仅偶发 1 次豁免 |
 
 ### 量化指标与状态判定
 

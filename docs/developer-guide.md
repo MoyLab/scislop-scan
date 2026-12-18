@@ -1,6 +1,6 @@
 # SciSlop Scan 工程架构与指标规范手册（Developer Reference）
 
-> **适用版本**：`scislop-scan` `v2.1.0` / `NDLD v0.6`（模型配置 `T2_M5_alpha048`）  
+> **适用版本**：`scislop-scan` `v2.1.1` / `NDLD v0.6`（模型配置 `T2_M5_alpha048`）  
 > **目标读者**：希望深入理解检测引擎数学原理、集成 JSON 输出接口、复现离线评测或向引擎贡献新特征的工程开发者与计算语言学研究者。
 
 这份手册参照 Diátaxis 技术文档架构编写，分为 **架构与契约（Ch.1）**、**预处理与切片管线（Ch.2）**、**NDLD v0.6 特征规范卡（Ch.3）**、**概率推理引擎与手算验证（Ch.4）**、**全链路探针与评分规范（Ch.5）** 及 **二次开发与 Schema（Ch.6）** 六个部分。文中涉及的函数名、正则表达式、阈值常量、JSON 键名及算例数值均直接对齐源码实现与生产模型参数。
@@ -134,7 +134,8 @@ flowchart TD
       "evidence_snippets": {},
       "actionable_advice": [],
       "acronym_hygiene": { "preused_in_prose": [], "redefined_in_body": [] },
-      "metadiscourse_fillers": {}
+      "metadiscourse_fillers": {},
+      "rhetorical_hygiene": {}
     }
     ```
     > 注意区别：推理输出 `features` 含 **18** 维特征，而 `ndld_model_v06.json["human_ref"]` 存储其中 **16** 维的人类参考基线（不含 `inv_ent` 与 `sent_len_uniformity`）。
@@ -274,7 +275,7 @@ flowchart TD
 
 ### 3.4 零扣分写作卫生指标（Writing Hygiene）
 
-以下两项仅输出在 JSON 返回的 `acronym_hygiene` 与 `metadiscourse_fillers` 中作为精修建议，**绝对不参与 `risk_prob` 计算与 `scan.py` 评分扣分**：
+以下三项仅输出在 JSON 返回的 `acronym_hygiene`、`metadiscourse_fillers` 与 `rhetorical_hygiene` 中作为精修建议，**绝对不参与 `risk_prob` 计算与 `scan.py` 评分扣分**：
 
 1. **`acronym_hygiene.redefined_in_body`（正文缩写重复定义）**：  
    - **前置剥离**：先移除图表框短行与表格块，再切去 References，并切去 Abstract（摘要内允许自包含展开一次）。
@@ -282,6 +283,10 @@ flowchart TD
    - **判定阈值**：同一缩略词在纯正文被反复定义 **$\ge 3$ 次**触发轻提醒，**$\ge 4$ 次**标记强提醒；`preused_in_prose` 因 CS 常识缩略词误报过高在 v0.6 已停用并固定返回 `[]`。
 2. **`metadiscourse_fillers`（冗余元话语套话密度）**：  
    统计 `The rest of the paper is organized as follows`、`Section X answers the first question`、`We refer to this ... as` 等纯结构过渡空话的千词密度；仅当 **`count >= 3 and per_1k >= 0.8`** 时置 `flagged: true`（`human_p90 = 0.272`），`scan.py` 仅输出 `flagged` 为真的条目的精修提醒。
+3. **`rhetorical_hygiene`（宏大意义修辞 & 系动词回避自查，`v2.1.1` 新增）**：  
+   - `inflated_significance`：检测 `paradigm shift / underscores the importance / paves the way for / evolving landscape / testament to / setting the stage for` 等空洞宏大表达，仅当 **`count >= 2 and per_1k >= 0.35`** 时置 `flagged: true`（`Pre-2023 P90 = 0.0`）。
+   - `copula_avoidance`：检测 `serves as / stands as / acts as / constitutes a crucial ... / boasts a` 等迂回回避 `is/are` 的表达式，仅当 **`count >= 4 and per_1k >= 0.8`** 时置 `flagged: true`（`Pre-2023 P90 = 0.187`）。
+   - 947 篇本地全量语料实测显示二者在现代人类论文（`Modern_CS_2024_2027` 与 `Modern_Accept_txt`）触发率仅 **`0.0%–1.3%`**，仅在密集堆砌时触发并附带最多 3 条原文片段。
 
 > **向后兼容保留特征（不入主模型，仍输出于 JSON `features` 供诊断与旧单测对照）**：  
 > `adj_jaccard_low_ratio`（`P50=0.717, P90=0.848`）、`claude_style_k`（`P50=0.456, P90=1.234`）、`body_buzz_k`（`P50=0.294, P90=0.953`）、`empty_promo_k`（统计在 `narr_txt` 上，`P50=0.000, P90=0.527`）、`inv_ent` 与 `sent_len_uniformity`。

@@ -204,6 +204,18 @@ META_FILLER_RE = re.compile(
     r")\b",
     re.I,
 )
+INFLATED_SIG_RE = re.compile(
+    r"\b(?:testament\s+to|pivotal\s+(?:role|moment|step|advance)|evolving\s+landscape|paradigm\s+shift|"
+    r"paves?\s+the\s+way\s+for|setting\s+the\s+stage\s+for|indelible\s+mark|broader\s+(?:shift|implications|landscape)|"
+    r"underscores?\s+the\s+(?:importance|significance|potential))\b",
+    re.I,
+)
+COPULA_AVOID_RE = re.compile(
+    r"\b(?:serves?|stands?|acts?)\s+as\s+(?:a|an|the)\b|"
+    r"\b(?:constitutes?|represents?)\s+(?:a|an)\s+(?:crucial|key|major|fundamental|novel|unified|promising|effective|powerful|essential|critical)\b|"
+    r"\b(?:boasts?|features?)\s+(?:a|an)\b",
+    re.I,
+)
 
 REGIME_LABELS = {
     "choppy_slop": "断层批产型 (Choppy / Negative-Parallelism)",
@@ -829,14 +841,52 @@ def check_metadiscourse_fillers(raw_text):
     }
 
 
+def _collect_hygiene_hits(body_txt, pattern, bk, min_count, min_per_1k, human_p90):
+    """统计零扣分写作规范命中次数、千词密度及上下文片段."""
+    hits = list(pattern.finditer(body_txt))
+    per_1k = round(len(hits) / bk, 3)
+    snippets = []
+    for m in hits[:3]:
+        ctx = body_txt[max(0, m.start() - 35) : min(len(body_txt), m.end() + 75)]
+        snippets.append(f"[{m.group(0)}] {_clip_snippet(ctx, 145)}")
+    return {
+        "flagged": (len(hits) >= min_count and per_1k >= min_per_1k),
+        "count": len(hits),
+        "per_1k": per_1k,
+        "human_p90": human_p90,
+        "snippets": snippets,
+    }
+
+
+def check_rhetorical_hygiene(raw_text):
+    """零扣分宏大修辞与系动词回避自查（严格不参与评分，仅作精修提示）."""
+    empty_sig = {"flagged": False, "count": 0, "per_1k": 0.0, "human_p90": 0.0, "snippets": []}
+    empty_cop = {"flagged": False, "count": 0, "per_1k": 0.0, "human_p90": 0.187, "snippets": []}
+    if not raw_text:
+        return {"inflated_significance": empty_sig, "copula_avoidance": empty_cop}
+    body_txt = strip_refs(clean_pdf_text(raw_text))
+    body_words = max(len(re.findall(r"[A-Za-z]+", body_txt)), 200)
+    bk = body_words / 1000.0
+    return {
+        "inflated_significance": _collect_hygiene_hits(
+            body_txt, INFLATED_SIG_RE, bk, min_count=2, min_per_1k=0.35, human_p90=0.0
+        ),
+        "copula_avoidance": _collect_hygiene_hits(
+            body_txt, COPULA_AVOID_RE, bk, min_count=4, min_per_1k=0.8, human_p90=0.187
+        ),
+    }
+
+
 def check_writing_hygiene(raw_text):
-    """汇总缩略词一致性与冗余元话语口水句自查（均严格不扣分）."""
+    """汇总缩略词一致性、冗余元话语与宏大修辞自查（均严格不扣分）."""
     acr = check_acronym_hygiene(raw_text)
     meta = check_metadiscourse_fillers(raw_text)
+    rhet = check_rhetorical_hygiene(raw_text)
     return {
         "preused_in_prose": acr.get("preused_in_prose") or [],
         "redefined_in_body": acr.get("redefined_in_body") or [],
         "metadiscourse_fillers": meta,
+        "rhetorical_hygiene": rhet,
     }
 
 
@@ -1041,4 +1091,5 @@ def analyze_narrative_discourse(raw_text, model=None):
             "redefined_in_body": hygiene["redefined_in_body"],
         },
         "metadiscourse_fillers": hygiene["metadiscourse_fillers"],
+        "rhetorical_hygiene": hygiene["rhetorical_hygiene"],
     }

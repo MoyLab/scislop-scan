@@ -946,9 +946,14 @@ def render_markdown(report_bundle):
 
         hyg = (nd or {}).get("acronym_hygiene") if isinstance(nd, dict) else None
         meta_f = (nd or {}).get("metadiscourse_fillers") if isinstance(nd, dict) else None
+        rhet = (nd or {}).get("rhetorical_hygiene") if isinstance(nd, dict) else None
+        inf_sig = (rhet or {}).get("inflated_significance") or {}
+        cop_av = (rhet or {}).get("copula_avoidance") or {}
         has_acr = bool(hyg and hyg.get("redefined_in_body"))
         has_meta = bool(meta_f and meta_f.get("flagged"))
-        if has_acr or has_meta:
+        has_inf = bool(inf_sig.get("flagged"))
+        has_cop = bool(cop_av.get("flagged"))
+        if has_acr or has_meta or has_inf or has_cop:
             lines.append("**写作规范自查（Writing Hygiene · 不扣分）**")
             if has_acr:
                 for item in (hyg.get("redefined_in_body") or [])[:4]:
@@ -963,7 +968,19 @@ def render_markdown(report_bundle):
                 )
                 for sn in (meta_f.get("snippets") or [])[:4]:
                     lines.append(f"  - {sn}")
-            lines.append("> 注：以上排版、缩略词与导读啰嗦提示仅作写作规范自查参考，不计入 AI 风险扣分。")
+            if has_inf:
+                lines.append(
+                    f"- 宏大意义修辞偏多（`{inf_sig['per_1k']}/1k`，共 {inf_sig['count']} 处，Pre-2023 P90=`{inf_sig['human_p90']}`）：建议删去 `paradigm shift / underscores the importance / paves the way for` 等空洞表述，改为具体机制或数值对比："
+                )
+                for sn in (inf_sig.get("snippets") or [])[:3]:
+                    lines.append(f"  - {sn}")
+            if has_cop:
+                lines.append(
+                    f"- 系动词回避表达偏密（`{cop_av['per_1k']}/1k`，共 {cop_av['count']} 处，Pre-2023 P90=`{cop_av['human_p90']}`）：建议将高频 `serves as / acts as / constitutes a crucial ...` 简化为直接的 `is / are`："
+                )
+                for sn in (cop_av.get("snippets") or [])[:3]:
+                    lines.append(f"  - {sn}")
+            lines.append("> 注：以上排版、缩略词、导读啰嗦与修辞精简提示仅作写作规范自查参考，不计入 AI 风险扣分。")
             lines.append("")
 
         mf = p.get("math_fingerprint")

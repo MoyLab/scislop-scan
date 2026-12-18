@@ -775,6 +775,79 @@ Smith, J. 2024. Fake Reference Should Not Appear.
             orig_digest = hashlib.sha256(orig_bytes).hexdigest()
             self.assertTrue((cache_dir / f"{orig_digest}.md").is_file())
 
+    def test_low_severity_synonym_cycling_and_fragmented_header(self):
+        # 25 句切片上单条 LOW 缺陷权重=1，密度=4.0/100句 (<8.0) -> 保持 OK；两条同时出现 -> 密度=8.0/100句 -> WARN
+        sentences = [
+            {"id": f"S{i}", "section": "introduction", "text": f"Sentence {i} introduces concrete mechanism step {i}."}
+            for i in range(1, 26)
+        ]
+        slice_pkt = {"paper_id": "low_guard", "sections_found": ["introduction"], "sentences": sentences}
+        props = [
+            {
+                "prop_id": f"p{i}",
+                "sent_id": f"S{i}",
+                "scope": "solver",
+                "claim": f"Step {i} mechanism.",
+                "depends_on": [f"p{i - 1}"] if i > 1 else [],
+                "role": "method",
+                "info_gain": "new_mechanism",
+            }
+            for i in range(1, 26)
+        ]
+
+        ir_single = {
+            "paper_id": "low_guard",
+            "blocks": [
+                {
+                    "block_id": "bb0",
+                    "section": "introduction",
+                    "goal": "Concrete workflow",
+                    "sent_ids": [f"S{i}" for i in range(1, 26)],
+                    "propositions": props,
+                }
+            ],
+            "transitions": [],
+            "semantic_defects": [
+                {
+                    "defect_type": "SYNONYM_CYCLING",
+                    "sent_ids": ["S3", "S4"],
+                    "block_id": "bb0",
+                    "evidence_span": "framework / pipeline / system / architecture",
+                    "reason": "Adjacent sentences cycle four generic nouns for the same solver.",
+                }
+            ],
+        }
+        norm_ir, warnings = validate_logic_ir(ir_single, slice_packet=slice_pkt)
+        self.assertEqual(warnings, [])
+        self.assertEqual(len(norm_ir["semantic_defects"]), 1)
+
+        res_single = lint_logic_ir(ir_single, slice_packet=slice_pkt)
+        self.assertEqual(res_single.status, "OK")
+        self.assertEqual(res_single.metrics["low_count"], 1)
+        self.assertEqual(res_single.metrics["weighted_defect_score"], 1)
+        self.assertEqual(res_single.metrics["synonym_cycling_cnt"], 1)
+        self.assertEqual(res_single.metrics["fragmented_header_cnt"], 0)
+        self.assertIn("LOW=1", res_single.summary)
+        self.assertEqual(res_single.findings[0].severity, "LOW")
+
+        ir_both = dict(ir_single)
+        ir_both["semantic_defects"] = ir_single["semantic_defects"] + [
+            {
+                "defect_type": "FRAGMENTED_HEADER",
+                "sent_ids": ["S10"],
+                "block_id": "bb0",
+                "evidence_span": "Data mapping plays a crucial role.",
+                "reason": "Header opener merely restates the section title with zero detail.",
+            }
+        ]
+        res_both = lint_logic_ir(ir_both, slice_packet=slice_pkt)
+        self.assertEqual(res_both.status, "WARN")
+        self.assertEqual(res_both.metrics["low_count"], 2)
+        self.assertEqual(res_both.metrics["weighted_defect_score"], 2)
+        self.assertEqual(res_both.metrics["synonym_cycling_cnt"], 1)
+        self.assertEqual(res_both.metrics["fragmented_header_cnt"], 1)
+        self.assertIn("LOW=2", res_both.summary)
+
 
 if __name__ == "__main__":
     unittest.main()

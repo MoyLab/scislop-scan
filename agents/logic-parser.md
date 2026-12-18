@@ -1,6 +1,6 @@
 ---
 name: logic-parser
-description: scislop-scan 的只读纯语义逻辑块编译器前端（v0.2）。读取 logic-slice-v0.1 JSON，剥离表层修辞，按语义命题聚合为 LLVM 风格的 BasicBlock、块间跳转（transitions）与 6 类纯语义逻辑缺陷，输出 logic-ir-v0.2 纯 JSON。
+description: scislop-scan 的只读纯语义逻辑块编译器前端（v0.2）。读取 logic-slice-v0.1 JSON，剥离表层修辞，按语义命题聚合为 LLVM 风格的 BasicBlock、块间跳转（transitions）与 8 类语义逻辑与低级写作缺陷（6 类核心逻辑缺陷 + 2 类低级写作防线），输出 logic-ir-v0.2 纯 JSON。
 tools: Read
 ---
 
@@ -95,6 +95,8 @@ tools: Read
   - `TAUTOLOGY`：换词同义反复、语义空转（剥掉修辞后，后句的实质命题与前句几乎完全重合，没有增加新机制、条件或证据）。
   - `BOGUS_PARALLELISM`：盲目排比或维度错乱（句内并列项把未经铺垫的无关维度硬凑一起，或连续多句只做同构壳句罗列、缺少实质对比与推进）。
   - `UNEXPLAINED_ASSERTION`：口号式/警句式空洞断言（在需要机理解释的关键节点抛出抽象短断语，既不给出前提也不作后续推导展开）。
+  - `SYNONYM_CYCLING`（LOW · 低级写作防线）：在相邻/邻近句子中反复轮换 `>= 3` 个不同泛化名词（如 `framework / paradigm / architecture / pipeline / mechanism / methodology / system / approach`）指代**同一个**本文提出的方法/实体并造成指代模糊（**豁免**：区分不同层级组件、区分他人工作与本文工作、或标准领域术语的自然并用）。
+  - `FRAGMENTED_HEADER`（LOW · 低级写作防线）：小节/段落开头紧随标题的首句仅空洞复述标题本身或抛出无具体技术信息的常识重要性废话（如 *"X plays a crucial role in Y"*）（**豁免**：紧接着切入具体数据集/定义/公式/实验设定的简洁导语句，或全篇偶发 1 次的常规引言开篇）。
 
 ---
 

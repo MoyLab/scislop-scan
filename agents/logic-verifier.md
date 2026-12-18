@@ -16,7 +16,7 @@ tools: Read
 
 ---
 
-## 1. 四项专注句子级核查 Pass（逐一检查每一块与相邻跳转）
+## 1. 五项专注句子级核查 Pass（逐一检查每一块与相邻跳转）
 
 1. **并列维度与接地核查 (`BOGUS_PARALLELISM`)**
    - 检查所有带有 `parallel_items`（`>=3` 项）或前句刚列举出 `N` 个对象/决策、后句又扩展列举的句子。
@@ -38,6 +38,10 @@ tools: Read
    - 遍历 `adjacent_transitions`（跳过 `src_section == "abstract" and dst_section == "introduction"` 的章节重开，以及 `involves_noisy == true`）：
    - 对比 `from_scope -> to_scope` 与目标块前两句的 `scope`：是否突然从“通用问题/真实复杂场景”毫无桥接直接跳成了“三个带符号标量 / 某种特定简化代理协议”（未交代为何该简化等价或合理），或裸代词指代切换了未出场的实体？
    - 若命中：在 `transitions` 中将其标为 `"scope_shift"` 或 `"logic_leap"`，**必须**写出具体的 `missing_bridge`（缺少哪一步建模转换或前提桥梁），并在 `semantic_defects` 补充说明（如非同源可保留在 `transitions` 中即可，无需重复报错）。
+
+5. **低级写作防线：术语同义词轮换与标题空洞首句（`SYNONYM_CYCLING` / `FRAGMENTED_HEADER`，均为 LOW 权重）**
+   - `SYNONYM_CYCLING`：仅当相邻/邻近命题或原句反复轮换 `>= 3` 个不同泛化名词（如 `framework / paradigm / architecture / pipeline / mechanism / system / approach`）指代**同一个**本文方法并引起指代混乱时才报告（**严格豁免**正常多层组件分工或标准术语并用）。
+   - `FRAGMENTED_HEADER`：仅当明显存在 `>= 2` 处小节开篇首句只做零信息量的标题复述或常识重要性格言、且未紧跟具体参数/定义/结论时才报告（**严格豁免**只出现 1 次或第 2 句立刻落地细节的正常导语）。
 
 ---
 
