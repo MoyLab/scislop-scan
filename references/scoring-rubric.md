@@ -51,12 +51,12 @@
 
 ### 2. 实验与图件完备度（20 分 · 属实证轨）
 
-评估指标：`distinct_figures`（独立插图数）、`bitmap_count`（位图数量）、`qualitative_mentions`（定性结果关键词）、`plus_minus_count`（`±` 方差/误差出现次数）、`seeds_mentions`（多随机种子声明数）。
+评估指标：`distinct_figures`（独立插图数）、`bitmap_count`（位图数量）、`vector_figure_count`（纯矢量图件数量，TikZ/PGFPlots/matplotlib 矢量导出）、`qualitative_mentions`（定性结果关键词）、`plus_minus_count`（`±` 方差/误差出现次数）、`seeds_mentions`（多随机种子声明数）。
 
 - **实证论文（`empirical` / `auto`）**：
-  - **20 分**：插图充分（`distinct_figures >= 3`）、含真实位图（`bitmap_count >= 1`），且声称多随机种子重复实验时配有 `±` 方差或标准差报告。
+  - **20 分**：插图充分（`figs` 与 `vector_figure_count` 取大后 `>= 3`）、含真实位图或纯矢量图（`bitmap_count + vector_figure_count >= 1`），且声称多随机种子重复实验时配有 `±` 方差或标准差报告。
   - **14–16 分**：图件齐全但声称多种子实验却全文零 `±` 方差（扣 5 分），或图表偏少（`1–2` 张图，依正文篇幅扣 `2–6` 分）。
-  - **6–10 分**：有实证实验声称但全篇零位图（`bitmap_count == 0`，扣 10 分），或同时存在图件与方差缺失。
+  - **6–10 分**：有实证实验声称但全篇零位图且未检出纯矢量图（`bitmap_count == 0 且 vector_figure_count == 0`，扣 10 分），或同时存在图件与方差缺失。
   - **0–4 分**：实证论文既无位图又极少图表（`figures <= 2`）且声称多轮随机实验却全篇零方差。
 - **理论 / 综述论文（`theory` / `survey`）豁免**：
   - 理论或综述论文不强制要求实验位图与定性可视化图件；满足基础图表或篇幅条件（`figs >= 1` 或 `words >= 1500`）计满分 **20 分**，否则计 **18 分**（免除零位图与少图表扣分）。

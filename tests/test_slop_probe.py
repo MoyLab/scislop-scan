@@ -40,6 +40,18 @@ class BatchRobustnessTest(unittest.TestCase):
     def test_classify_level_alerts_on_parse_error(self):
         self.assertEqual(self.mod.classify_level({"errors": ["boom"], "quick_flags": []}), "ALERT")
 
+    def test_vector_figures_suppress_zero_bitmap_few_figure_flags(self):
+        with_vec = {"bitmap_count": 0, "vector_figure_count": 3,
+                    "text_metrics": {"distinct_figures": 1}}
+        flags = self.mod.quick_flags(with_vec)
+        self.assertNotIn("zero_bitmaps_and_few_figures", flags)
+        self.assertNotIn("few_figures", flags)
+        without_vec = {"bitmap_count": 0, "vector_figure_count": 0,
+                       "text_metrics": {"distinct_figures": 1}}
+        flags2 = self.mod.quick_flags(without_vec)
+        self.assertIn("zero_bitmaps_and_few_figures", flags2)
+        self.assertIn("few_figures", flags2)
+
 
 if __name__ == "__main__":
     unittest.main()

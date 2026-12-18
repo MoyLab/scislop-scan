@@ -128,6 +128,33 @@ class ScanScoringFloorTest(unittest.TestCase):
         self.assertNotEqual(out["risk_level"], "CLEAR")
         self.assertLess(out["total_score"], 90)
 
+    def test_vector_figures_are_counted_as_visual_assets(self):
+        vec = _base_probe(bitmap_count=0, vector_figure_count=3)
+        vec["text_metrics"].update({
+            "distinct_figures": 3,
+            "qualitative_mentions": 0,
+            "plus_minus_count": 5,
+        })
+        vec["quick_flags"] = probe.quick_flags(vec)
+        self.assertNotIn("zero_bitmaps_and_few_figures", vec["quick_flags"])
+        self.assertNotIn("few_figures", vec["quick_flags"])
+        out = scan.score_paper(vec, cite_res=None, paper_type="auto")
+        d1 = _dim(out, "empirical_assets")
+        self.assertEqual(d1["score"], 20)
+        self.assertIn("矢量图", d1["evidence"])
+        self.assertIn("vector_figs=3", d1["metrics"])
+
+    def test_zero_bitmaps_without_vector_figures_still_penalized(self):
+        bare = _base_probe(bitmap_count=0, vector_figure_count=0)
+        bare["text_metrics"].update({
+            "distinct_figures": 3,
+            "qualitative_mentions": 1,
+            "plus_minus_count": 5,
+        })
+        bare["quick_flags"] = probe.quick_flags(bare)
+        out = scan.score_paper(bare, cite_res=None, paper_type="auto")
+        self.assertEqual(_dim(out, "empirical_assets")["score"], 10)
+
     def test_theory_paper_still_exempt_from_bitmap_penalty(self):
         theory = _base_probe(bitmap_count=0)
         theory["text_metrics"].update({

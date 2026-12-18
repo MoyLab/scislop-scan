@@ -147,6 +147,9 @@ def score_paper(probe_res, cite_res=None, paper_type="auto"):
 
     figs = tm.get("distinct_figures", 0) or 0
     bitmaps = probe_res.get("bitmap_count", 0) or 0
+    # 纯矢量图（TikZ / PGFPlots / matplotlib PDF）不计入 bitmap_count，但与位图同为图件资产
+    vector_figs = probe_res.get("vector_figure_count", 0) or 0
+    eff_figs = max(figs, vector_figs)
     pm = tm.get("plus_minus_count", 0) or 0
     seeds = tm.get("seeds_mentions", 0) or 0
     qual = tm.get("qualitative_mentions", 0) or 0
@@ -167,13 +170,13 @@ def score_paper(probe_res, cite_res=None, paper_type="auto"):
         d1_max_eff = 0
         d1_ev = f"PDF 解析失败，跳过本维评分: {'; '.join(errs)}"
         d1_status = "N/A"
-    elif is_short_text and figs == 0 and bitmaps == 0:
+    elif is_short_text and figs == 0 and bitmaps == 0 and vector_figs == 0:
         d1 = None
         d1_max_eff = 0
         d1_ev = f"正文字数不足 {MIN_SCORABLE_WORDS} 词({words}词)且无图件，样本不足以评估实证资产"
         d1_status = "N/A"
     elif is_non_empirical:
-        d1 = 20 if (figs >= 1 or words >= 1500) else 18
+        d1 = 20 if (eff_figs >= 1 or words >= 1500) else 18
         d1_max_eff = d1_max
         d1_ev = f"已按 {paper_type} 类型豁免位图与实验曲线扣分"
         d1_status = "PASS"
@@ -181,22 +184,22 @@ def score_paper(probe_res, cite_res=None, paper_type="auto"):
         d1 = 20
         d1_max_eff = d1_max
         reasons1 = []
-        if bitmaps == 0 and ("zero_bitmaps_and_few_figures" in flags or figs > 0 or seeds > 0):
+        if bitmaps == 0 and vector_figs == 0 and ("zero_bitmaps_and_few_figures" in flags or figs > 0 or seeds > 0):
             d1 -= 10
             reasons1.append("位图数为 0（如属纯 TikZ/PGFPlots 矢量图或纯理论文章可核实豁免）")
             action_items.append(
                 "[实验与图件] 正文存在实证迹象但位图计数为 0：请渲染关键图表页确认是否为真实实验曲线/示意图。"
             )
-        if figs <= 2 and qual == 0 and ("few_figures" in flags or words >= 2500):
+        if eff_figs <= 2 and qual == 0 and ("few_figures" in flags or words >= 2500):
             d1 -= 6
-            reasons1.append(f"图表较少(figs={figs})且无定性/曲线关键词(qual={qual})")
+            reasons1.append(f"图表较少(figs={eff_figs})且无定性/曲线关键词(qual={qual})")
             action_items.append(
-                f"[实验与图件] 仅检测到 {figs} 张独立图且缺乏曲线/可视化术语：核查是否缺少训练动态与对比图。"
+                f"[实验与图件] 仅检测到 {eff_figs} 张独立图且缺乏曲线/可视化术语：核查是否缺少训练动态与对比图。"
             )
-        elif figs <= 2:
+        elif eff_figs <= 2:
             d1 -= 2
-            reasons1.append(f"图表数量偏少(figs={figs})")
-        if abs_nums >= 3 and figs <= 1 and bitmaps == 0:
+            reasons1.append(f"图表数量偏少(figs={eff_figs})")
+        if abs_nums >= 3 and eff_figs <= 1 and bitmaps == 0 and vector_figs == 0:
             reasons1.append("摘要包含量化实验数字但正文缺实验图件/章节")
             action_items.append(
                 "[实验完整性] 摘要报告了多项实验数字，但正文仅检测到 <=1 张图且零位图：核实是否遗漏或删去了实验章节。"
@@ -208,8 +211,10 @@ def score_paper(probe_res, cite_res=None, paper_type="auto"):
                 f"[实验与图件] 提及多次/随机种子运行(seeds={seeds})却未报告 ± 方差或标准差：向作者索要多种子原始日志。"
             )
         d1 = max(0, d1)
-        if d1 <= 6 and bitmaps == 0 and (seeds > 0 and pm == 0):
+        if d1 <= 6 and bitmaps == 0 and vector_figs == 0 and (seeds > 0 and pm == 0):
             red_flags.append("MISSING_EMPIRICAL_ASSETS: 实证声明下同时存在零位图与零方差声明矛盾")
+        if vector_figs > 0:
+            reasons1.append(f"已识别 {vector_figs} 张纯矢量图（bitmaps={bitmaps}），按图件资产计")
         d1_ev = "；".join(reasons1) if reasons1 else "图件、位图及误差报告齐全"
         d1_status = "PASS" if d1 >= 16 else ("WATCH" if d1 >= 10 else "ALERT")
 
@@ -218,7 +223,7 @@ def score_paper(probe_res, cite_res=None, paper_type="auto"):
         "name": "实验与图件完备度",
         "score": d1,
         "max_score": d1_max_eff,
-        "metrics": f"figs={figs}, bitmaps={bitmaps}, qual={qual}, ±={pm}, seeds={seeds}",
+        "metrics": f"figs={eff_figs}, bitmaps={bitmaps}, vector_figs={vector_figs}, qual={qual}, ±={pm}, seeds={seeds}",
         "evidence": d1_ev,
         "status": d1_status,
     })
@@ -730,7 +735,7 @@ def score_paper(probe_res, cite_res=None, paper_type="auto"):
         or prose_slop_warning
         or math_double_resonance
         or (not is_non_empirical and d1 is not None and d1 <= 6)
-        or (not is_non_empirical and abs_nums >= 3 and figs <= 1 and bitmaps == 0)
+        or (not is_non_empirical and abs_nums >= 3 and eff_figs <= 1 and bitmaps == 0 and vector_figs == 0)
     ):
         risk_level = "WATCH"
     else:

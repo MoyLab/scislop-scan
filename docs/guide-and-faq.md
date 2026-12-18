@@ -84,7 +84,7 @@ bash get-paper/setup.sh
 ## 4. 防误杀原则与常见问题（FAQ）
 
 1. **纯理论或纯数学论文被提示“没有实验位图（`bitmaps=0`）”怎么办？**
-   请加 `--paper-type theory`（或 `--paper-type survey`）。即使在默认 `auto` 模式下，如果 AI 助手确认论文属于纯理论证明或纯矢量绘图（如 TikZ / PGFPlots），也会按 [指标原理解读](../references/indicator-guide.md) 豁免对应扣分。
+   探针已通过 `vector_figure_count`（PyMuPDF drawings 聚类 + 题注关联）自动识别 TikZ / PGFPlots / matplotlib 纯矢量图并计入图件资产；若 `vector_figures.available=false`（无 PyMuPDF）或仍被提示，请加 `--paper-type theory`（或 `--paper-type survey`）。即使在默认 `auto` 模式下，如果 AI 助手确认论文属于纯理论证明或纯矢量绘图，也会按 [指标原理解读](../references/indicator-guide.md) 豁免对应扣分。
 2. **为什么检测出白字或微字隐藏提示词，但论文肉眼看着很正常？**
    部分国际会议和评审平台（如部分 OpenReview / ACM track）会在盲审 PDF 页脚自动嵌入极小浅色的“防 AI 审稿蜜罐提示词”（用于诱捕违规使用大模型代写的审稿人）。`scislop-scan` 会如实截取命中片段提醒人工确认：确认属于会议官方水印时请予以豁免，不要误责作者或学生；另外，插图缩略排版内的正常纯黑小字已内置豁免，不会误报。
 3. **扫描版 PDF（经 OCR 文字识别）会被误报成“隐藏不可见文字层”吗？**
