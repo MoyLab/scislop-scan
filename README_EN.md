@@ -109,27 +109,22 @@ python3 scripts/scan.py paper.pdf --logic-json /tmp/la.json --claim-json /tmp/ce
 ## How It Works
 
 ```mermaid
-flowchart LR
+flowchart TB
     PDF["Input Manuscript (.pdf / .txt / .md)"] --> L1
-    PDF --> L2
+    PDF -.->|"On Demand"| L2
 
-    subgraph L1["Line 1 · Fast Local Offline Screening + 100-Point Rubric (Always On)"]
-        direction LR
-        P1["slop-probe.py<br/>Gate · Stats · Figures · Math Fingerprint"] --> ND["ndld.py (White-Box NDLD)<br/>7 Risk + 3 Protective · Double Resonance"]
-        P1 --> SC["scan.py<br/>Dual-Track 100 pts & Four-Checks"]
-        ND --> SC
-        CA["citation-audit.py<br/>OpenAlex + Crossref + arXiv + HAL<br/>& Preprint Self-Cite Risk"] --> SC
+    subgraph L1["Line 1 · Fast Screening + 100-Point Rubric (Always On)"]
+        direction TB
+        P1["slop-probe + ndld + math_fingerprint<br/>Gate · Stats · Figures · NDLD · 7 Math Signals"] --> SC["scan.py<br/>Dual-Track 100 pts · Resonance (-3/-5) · 4-Checks"]
+        CA["citation-audit.py<br/>OpenAlex/Crossref/arXiv/HAL · Preprint Self-Cite"] --> SC
     end
 
     subgraph L2["Line 2 · Optional Deep Semantic Audits (scripts/modules/)"]
-        direction LR
-        EXT["base.py<br/>local PyMuPDF / optional mineru_extractor"] --> SP["section_partitioner<br/>Full Partition + .txt Interleave Guard"]
-        SP --> LA["logic_ast<br/>LLVM Two-Stage Logic Audit"]
-        SP --> MG["method_grounding<br/>Method Grounding & Trivial Props"]
-        SP --> CE["claim_evidence<br/>Claims vs. Exp & HTML Tables"]
+        direction TB
+        EXT["Dual-Backend Full Partitioner<br/>local PyMuPDF (.txt Guard) / optional MinerU"] --> MODS["logic_ast (Micro-Logic) · method_grounding v0.3 (Trivial Props)<br/>claim_evidence (Claim-Table Grounding)"]
     end
 
-    L1 --> RPT["Audit Report + Sentence/Section/Table Action Checklist"]
+    L1 --> RPT["Markdown / JSON Audit Report + Sentence/Section/Table Checklist"]
     L2 --> RPT
 ```
 

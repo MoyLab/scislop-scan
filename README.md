@@ -109,27 +109,22 @@ python3 scripts/scan.py paper.pdf --logic-json /tmp/la.json --claim-json /tmp/ce
 ## 工作原理与评估体系
 
 ```mermaid
-flowchart LR
+flowchart TB
     PDF["论文输入 (.pdf / .txt / .md)"] --> L1
-    PDF --> L2
+    PDF -.->|"按需触发"| L2
 
-    subgraph L1["第一道防线 · 纯本地离线快检 + 100 分制主评分 (默认全开)"]
-        direction LR
-        P1["slop-probe.py<br/>安全门禁 · 统计 · 图件 · 公式指纹"] --> ND["ndld.py (白盒叙事引擎)<br/>7 风险 + 3 保护 · 双共振联动"]
-        P1 --> SC["scan.py<br/>双轨 100 分制 & 四查反证"]
-        ND --> SC
-        CA["citation-audit.py<br/>OpenAlex + Crossref + arXiv + HAL<br/>& 预印本自引风控"] --> SC
+    subgraph L1["第一道防线 · 毫秒级快检 + 100 分制 (默认全开)"]
+        direction TB
+        P1["slop-probe + ndld + math_fingerprint<br/>门禁 · 统计 · 图件 · 叙事 · 7项公式指纹"] --> SC["scan.py<br/>双轨100分制 · 双共振(-3/-5) · 四查反证"]
+        CA["citation-audit.py<br/>OpenAlex/Crossref/arXiv/HAL · 预印本自引"] --> SC
     end
 
     subgraph L2["第二道防线 · 可选深度语义审计 (scripts/modules/)"]
-        direction LR
-        EXT["base.py<br/>local PyMuPDF / 可选 mineru_extractor"] --> SP["section_partitioner<br/>全篇分节 & .txt 混排防误杀"]
-        SP --> LA["logic_ast<br/>LLVM 两阶段命题审计"]
-        SP --> MG["method_grounding<br/>方法落地 · 前提/命题包装审计"]
-        SP --> CE["claim_evidence<br/>主张 vs 实验/HTML表核验"]
+        direction TB
+        EXT["双后端全篇分节切片<br/>local PyMuPDF (.txt保护) / 可选 MinerU"] --> MODS["logic_ast (微逻辑) · method_grounding v0.3 (平庸命题)<br/>claim_evidence (主张-实验闭环)"]
     end
 
-    L1 --> RPT["体检报告 + 句号/小节/表格级修改清单"]
+    L1 --> RPT["Markdown / JSON 体检报告 + 句/节/表定位清单"]
     L2 --> RPT
 ```
 
