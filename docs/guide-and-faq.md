@@ -15,14 +15,14 @@ python3 scripts/slop-probe.py paper1.pdf paper2.pdf --summary
 # 支持直接扫描已提取出的纯文本文件
 python3 scripts/slop-probe.py --text-only extracted.txt --summary
 
-# 仅跑参考文献公开数据库核验（OpenAlex + Crossref + arXiv）
+# 仅跑参考文献公开数据库核验（OpenAlex + Crossref + arXiv + HAL）与预印本自引分析
 python3 scripts/citation-audit.py paper.pdf --all --summary
 
 # 支持纯文本参考文献列表核验
 python3 scripts/citation-audit.py --text-only refs.txt --all --summary
 ```
 
-### 1.2 `v2.0` 深度语义审计模块与可选 MinerU 后端
+### 1.2 深度语义审计模块与可选 MinerU 后端
 
 除了第一道防线之外，`scripts/modules/` 提供三大独立深度审计模块 CLI（均支持 `--pdf-backend {local,auto,mineru}` 与 `--mineru-cache-dir`）：
 
@@ -101,6 +101,10 @@ bash get-paper/setup.sh
    说明本机缺少部分 `poppler` 命令行工具（如 `pdffonts` / `pdfimages`）且未能触发 `pymupdf` 兜底，导致部分结构检查或跨稿字体同源比对无法执行；建议执行 `pip install pymupdf` 或安装 `poppler` 后重新扫描。
 8. **能只靠“虚词占比低”或“出现 LLM 润色词”就断定学术造假吗？**
    绝对不能。`PROSE_SLOP_WARNING`（行文润色腔提醒）仅说明正文可能经过大模型润色或偏模板化，与“实证真实性（60 分）”严格分离；工具坚持**“多层独立信号组合 + 四项防误杀正向核查（统计自洽、负面结果、局限声明、基准活性）”**，任何单一语言指标都不构成学术不端依据，详情参阅 [指标原理解读](../references/indicator-guide.md#一核心判读原则组合指纹--四项防误杀核查)。
+9. **高密度数学/理论人类论文会因为符号或公式多而被 `Math Fingerprint` 误扣分吗？**
+   不会。7 项公式指纹均设有**双共振硬锁（`R1_2sig`）**：单独命中公式信号（甚至出现 `HIGH_HINT`）但 `NDLD == LOW` 时，**0 扣分、不升档**，仅提示特征供参考；唯有同时命中叙事异常（`NDLD >= REVIEW`）且公式信号 `>= 2` 项时才在结构维扣 3–5 分并触发 `method_grounding v0.3` 深度核查。
+10. **大型综述或工程论文引用了几篇团队前期的 arXiv 工作，会误触“预印本自引”扣分吗？**
+    不会。经 232 篇全量校准后，自引预印本规则同时要求**绝对数量与占比双门槛**（自引 $\ge 3$ 篇且占全篇学术文献 $\ge 12\%$，或 $\ge 2$ 篇且 $\ge 15\%$），并过滤学术关键词误认人名；`RAG`、`T5`、`ViT`、`CLIP`、`InstructGPT` 等大论文因团队前期工作占比低于 10%，在 130 篇人类与硬负例对照上实现 **0% 误报**。
 
 ---
 

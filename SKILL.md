@@ -52,9 +52,9 @@ python3 scripts/scan.py <pdf_or_dir> --no-cite --json
 
 读取 `references/scoring-rubric.md`（评分细则）与 `references/indicator-guide.md`（防误杀说明），对 Phase 2 输出做校准：
 
-1. **全绿放行**：若 `risk_level == "CLEAR"`、`Score >= 85` 且 `red_flags` 为空，无需消耗额外上下文读取全文，直接进入 Phase 4 输出报告。
-2. **命中 `WATCH` / `ALERT` / `Red Flags` 时派发独立只读子代理**：
-   - 若宿主支持子代理，启动独立只读子代理（优先调用 `agents/scislop-auditor.md`，否则使用通用 read-only subagent），仅传入 PDF 路径、脚本输出的 JSON 指标与 `references/scoring-rubric.md` / `references/indicator-guide.md`，让子代理定向检查告警页码、渲染图件（`pdftoppm`）、核对四查正向反证与豁免情况：
+1. **全绿放行**：若 `risk_level == "CLEAR"`、`Score >= 85`、`red_flags` 为空且 `math_fingerprint.recommend_method_grounding` 为 `false`，无需消耗额外上下文读取全文，直接进入 Phase 4 输出报告。
+2. **命中 `WATCH` / `ALERT` / `Red Flags` / 公式双共振时派发独立只读子代理**：
+   - 若宿主支持子代理，启动独立只读子代理（优先调用 `agents/scislop-auditor.md`，否则使用通用 read-only subagent），仅传入 PDF 路径、脚本输出的 JSON 指标与 `references/scoring-rubric.md` / `references/indicator-guide.md`，让子代理定向检查告警页码、渲染图件（`pdftoppm`）、核对四查正向反证、公式指纹与预印本自引提示的豁免情况：
      - **纯矢量实验图豁免**：若 `bitmaps=0` 经渲染确认确为 PGFPlots/TikZ 真实数据曲线，手动调回“实验与图件完备度”扣分并注明渲染页码；
      - **会议平台防 AI 水印豁免**：若 `prompt_injection` 为投稿系统统一插入的官方 Canary 提示（非正文夹带），在文档安全维标明“系统平台水印（豁免作者责任）”，但仍需单独向用户提示；
      - **四查正向反证**：检查论文是否如实报告非显著结果、局限性边界声明与引用/基线活性，避免仅凭写作风格误判真实扎实研究。
@@ -96,9 +96,9 @@ python3 scripts/scan.py <pdf_or_dir> --no-cite --json
 4. **独立对抗 Verifier 审查与静态 Linter**：启动另一只读子代理读取 `agents/logic-verifier.md` 与 `/tmp/skel.json` 输出审查补丁 `/tmp/patch.json`，最后执行 `python3 scripts/modules/logic_ast/cli.py lint /tmp/ir.json --slice /tmp/slice.json --patch /tmp/patch.json --md` 生成带句号定位的微逻辑问题清单（用毕清理 `/tmp/` 临时文件）。
 
 **可选全篇纵深语义核验模块（`method_grounding` & `claim_evidence`）**：当需进一步排查“引言承诺的组件在方法节未落地 / 符号未定义”或“摘要与引言的定量/消融主张缺乏实验支撑或与表格矛盾”时，按独立诊断模块执行（**同样不改动原有 100 分制权重**）：
-- **方法承诺落地核验（`method_grounding`）**：
-  1. 运行 `python3 scripts/modules/method_grounding/cli.py extract <pdf> --out /tmp/method_slice.json` 配对抽取 `Introduction` 承诺与 `Method` 上下文；
-  2. 启动只读子代理读取 `agents/method-grounding-auditor.md` 与 `/tmp/method_slice.json` 输出 `/tmp/method_audit.json`；
+- **方法承诺、公式语义与平庸命题核验（`method_grounding v0.3`）**：当第一道防线提示 `[公式深度核查]`（`recommend_method_grounding == true`）或怀疑方法空洞/定理注水时按需触发：
+  1. 运行 `python3 scripts/modules/method_grounding/cli.py extract <pdf> --out /tmp/method_slice.json` 提取 `method-slice-v0.3`（配对抽取 `Introduction` 承诺、`Method` 正文、`theorem_blocks`、`formula_chains` 与 `experiments_setup_text`）；
+  2. 启动只读子代理读取 `agents/method-grounding-auditor.md` 与 `/tmp/method_slice.json` 输出 `/tmp/method_audit.json`（核查组件落地、未定义黑话、前提–实验脱节与平庸命题包装）；
   3. 运行 `python3 scripts/modules/method_grounding/cli.py verify /tmp/method_audit.json --slice /tmp/method_slice.json --json > /tmp/method_res.json` 生成结果（加 `--md` 可直接输出可读报告）。
 - **主张-实验实证核验（`claim_evidence`）**：
   1. 运行 `python3 scripts/modules/claim_evidence/cli.py extract <pdf> --out /tmp/claim_slice.json` 配对抽取 `Abstract / Introduction` 断言与 `Experiments` 上下文；

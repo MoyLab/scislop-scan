@@ -1,6 +1,6 @@
 # SciSlop Scan 工程架构与指标规范手册（Developer Reference）
 
-> **适用版本**：`scislop-scan` `v2.0.1` / `NDLD v0.6`（模型配置 `T2_M5_alpha048`）  
+> **适用版本**：`scislop-scan` `v2.1.0` / `NDLD v0.6`（模型配置 `T2_M5_alpha048`）  
 > **目标读者**：希望深入理解检测引擎数学原理、集成 JSON 输出接口、复现离线评测或向引擎贡献新特征的工程开发者与计算语言学研究者。
 
 这份手册参照 Diátaxis 技术文档架构编写，分为 **架构与契约（Ch.1）**、**预处理与切片管线（Ch.2）**、**NDLD v0.6 特征规范卡（Ch.3）**、**概率推理引擎与手算验证（Ch.4）**、**全链路探针与评分规范（Ch.5）** 及 **二次开发与 Schema（Ch.6）** 六个部分。文中涉及的函数名、正则表达式、阈值常量、JSON 键名及算例数值均直接对齐源码实现与生产模型参数。
@@ -36,7 +36,7 @@
 
 ### 1.1 调用链路与依赖拓扑
 
-`scislop-scan` 采用**纯 Python 标准库为核心、外部 PDF 工具为可选增强**的分层设计。在线核验（OpenAlex / Crossref / arXiv）集中在 `scripts/citation-audit.py`，其余离线探测与概率计算可在完全断网环境执行。
+`scislop-scan` 采用**纯 Python 标准库为核心、外部 PDF 工具为可选增强**的分层设计。在线核验（OpenAlex / Crossref / arXiv / HAL）集中在 `scripts/citation-audit.py`，其余离线探测与概率计算可在完全断网环境执行。
 
 ```mermaid
 flowchart TD
@@ -54,24 +54,28 @@ flowchart TD
         TM --> PPS["scan_tortured_phrases() + scan_prose_slop()"]
         TM --> STR["scislop_structural_metrics() + check_stat_consistency()"]
         TM --> ND["ndld.analyze_narrative_discourse() + ndld_model_v06.json"]
+        EXT --> MF["modules/math_fingerprint.py<br/>7 项公式与形式化结构指纹"]
     end
 
     subgraph Online["联网文献核验管线 (citation-audit.py)"]
-        CEX --> PAR["extract_ref_block() + parse_references()"]
-        PAR --> API["verify_one()：DOI -> arXiv -> Title 级联"]
+        CEX --> PAR["extract_ref_block() + parse_references()<br/>+ extract_paper_authors()"]
+        PAR --> API["verify_one()：DOI -> arXiv -> HAL -> Title 级联"]
+        PAR --> CPR["analyze_citation_profile()<br/>预印本自引与密集预印本簇风控"]
     end
 
-    subgraph Deep["第二道防线 · 可选深度语义审计层 (v2.0 · scripts/modules/)"]
+    subgraph Deep["第二道防线 · 可选深度语义审计层 (scripts/modules/)"]
         DCTX["base.py: DocumentContext.from_path()<br/>(local PyMuPDF / 可选 mineru_extractor)"] --> PART["section_partitioner.py<br/>6 槽位全篇分节 + .txt 双栏混排检测"]
         PART --> LAST["logic_ast (slicer / parser / verifier / linter)"]
-        PART --> MG["method_grounding (extractor / auditor / verifier)"]
+        PART --> MG["method_grounding v0.3 (extractor / auditor / verifier)"]
         PART --> CE["claim_evidence (extractor / auditor / verifier)"]
     end
 
     PRB --> CC["cross_compare() (多稿横向对比)"]
-    PRB --> SCP["scan.score_paper()：五维 100 分制 + 四查反证"]
+    PRB --> SCP["scan.score_paper()：五维 100 分制 + 双共振 + 四查反证"]
     API --> SCP
+    CPR --> SCP
     ND --> SCP
+    MF --> SCP
     SCP --> RND["render_markdown() / --json 输出（不改动 100 分制）"]
     LAST --> RND
     MG --> RND
@@ -393,20 +397,22 @@ $$P_{\text{NDLD}} = \text{round}\!\left(1 - (1 - p_{\text{bayes}})(1 - p_3),\; 4
 - **统计与 GRIM 一致性检查（`check_stat_consistency()`）**：  
   需要可选库 **`scipy.stats`**（环境未安装时返回 `{"available": false}` 不报异常，仅做跳过）。自动抓取并重算 $t, F, \chi^2, r, d_z$ 检验 $p$ 值，误差超限记为 `inconsistent`。**重要边界**：GRIM 均值粒度检查**仅**在显式 `Likert / single-item` 120 字符语境窗口、`5 <= N <= 99` 且出现两位小数均值时触发，命中后**仅记入 `grim_warnings` 而绝不计入 `inconsistent`**，故不会导致第 2 维扣分。
 
-### 5.3 `citation-audit.py` 参考文献三源降级与状态码
+### 5.3 `citation-audit.py` 参考文献四源降级、状态码与预印本自引画像
 
 - **API Key 池与 CLI 差异**：`_load_openalex_keys()` 按环境变量 `OPENALEX_API_KEY` -> `OPENALEX_KEYS_FILE` -> 默认本地路径文件**合并去重**加载 Key 池（支持多分隔符）并循环轮询；错误串经 `_sanitize_err()` 脱敏。`citation-audit.py` 独立运行时默认 `--max-refs 20`，`scan.py` 调用时默认 `--max-refs 25`。
+- **解析增强与四源级联**：支持无编号 Author-Year 长作者行保护、跨行 URL 合并（`arxiv.org/abs/`、OpenReview）、含逗号/冒号附录标题 `REF_END_RE` 截断；遇到 `hal-\d+` 时新增 `lookup_hal()` 直连 HAL 公开接口（`api.archives-ouvertes.fr`）核验，并在匹配正式刊物词 `FORMAL_VENUE_RE` 前先行剥离 URL 域名以防 `hal.science` 误触。
 - **标题猜测（`guess_title()`）与相似度**：第 1 级规则匹配**句点+年份+句点**体例（`\.\s*(?:19[6-9]\d|20[0-2]\d)[a-z]?\.\s+`）截取至 `In Proceedings / Journal / arXiv`；第 2 级提取双引号内标题；第 3 级保护 `C. / P. W. / et al. / pp. / vol.` 缩写句点后再切句。`title_similarity(a, b) = round(max(SequenceMatcher.ratio(), token_F1), 4)`。
 
-| 状态码 | 判定逻辑与保护边界 | 对 `citation_integrity` 得分影响 |
+| 状态码 / 风险 | 判定逻辑与保护边界 | 对 `citation_integrity` 得分影响 |
 | :--- | :--- | :--- |
-| **`NON_PAPER_REF`** | 命中 `non_paper_kw`（代码仓/许可证/标准等），**且同时满足**无 DOI、无 arXiv ID、无 `academic_venue_kw`、无 `vol_page_re` 且条目长度 `< 280` | **不扣分** |
+| **`NON_PAPER_REF`** | 命中 `non_paper_kw`（代码仓/许可证/标准等），**且同时满足**无 DOI、无 arXiv/HAL ID、无 `academic_venue_kw`、无 `vol_page_re` 且条目长度 `< 280` | **不扣分** |
 | **`LOOKUP_FAILED`** | 仅命中瞬态传输层错误：`err:*`, `arxiv_err:*`, `arxiv_empty`, 或 HTTP `{403, 408, 429}` 及 `>= 500`（严密区分库端 `404/410`） | **不扣分**（若 `LOOKUP_FAILED * 2 >= audited` 禁止本维评 `PASS`） |
 | **`RETRACTED`** | 公开索引明确标注为已撤稿文献 | **重扣 `-15`** |
-| **`VERIFIED`** | 通过 DOI/arXiv 精准命中、`conf == "high"` 或 `title_similarity >= 0.85`，且 `abs(year_claimed - year_found) < 2` | **不扣分** |
+| **`VERIFIED`** | 通过 DOI/arXiv/HAL 精准命中、`conf == "high"` 或 `title_similarity >= 0.85`，且 `abs(year_claimed - year_found) < 2` | **不扣分** |
 | **`YEAR_MISMATCH`** | 文献核验匹配，但声称年份与索引年份偏差 `>= 2` 年 | **每条 `-2`（上限 `-4`）** |
 | **`LOW_CONFIDENCE`** | 标题相似度落在 `[0.65, 0.85)` 模糊区间 | **每条 `-1`（上限 `-3`）** |
-| **`UNVERIFIED`** | 三源均无命中（或 `title_similarity < 0.65`）且非瞬态错误 | **若有效核验数 `eff_audited <= 12` 每条 `-3`，否则 `-2`（上限 `-12`；`eff_audited = max(1, audited - non_p - lf)`）** |
+| **`UNVERIFIED`** | 四源均无命中（或 `title_similarity < 0.65`）且非瞬态错误 | **若有效核验数 `eff_audited <= 12` 每条 `-3`，否则 `-2`（上限 `-12`；`eff_audited = max(1, audited - non_p - lf)`）** |
+| **`preprint_self_cite_risk`** | `analyze_citation_profile()` 命中：① 显式预印本自引 `>=3` 且占全篇 `>=12%`（或 `>=2` 且 `>=15%`）；② 单一第一作者预印本簇 `>=3` 且（`>=12%` 或含同年连号）；③ `total_academic >= 10` 且预印本占比 `>=65%` | **扣 `2` 分**并单列 `[预印本自引核查]` |
 
 ### 5.4 五维 100 分制、扣分细则与全篇定级规则
 
@@ -416,8 +422,8 @@ $$P_{\text{NDLD}} = \text{round}\!\left(1 - (1 - p_{\text{bayes}})(1 - p_3),\; 4
 | :--- | :--- | :--- |
 | **1. 实验与图件 (`empirical_assets`, 20)** | `>=16 PASS`<br>`>=10 WATCH`<br>`<10 ALERT` | `bitmaps == 0` 且命中 `zero_bitmaps_and_few_figures` 旗标（或 `figs > 0` / `seeds > 0`）扣 `10`；`figs <= 2` 且 `qual == 0` 且（命中 `few_figures` 或 `words >= 2500`）扣 `6`（否则 `figs <= 2` 扣 `2`）；`seeds_claim_vs_zero_variance`（或 `seeds > 0 & pm == 0`）扣 `5`。`--paper-type theory/survey` 当 `figs >= 1 or words >= 1500` 得 `20` 否则 `18`。<br>*(已知源码错位备注：`scan.py` 当前读取 `tm.get("qualitative_mentions", 0)`，而 `slop-probe.py` 写入键为 `qualitative_kw`，致使该项在自动连跑时回落为 `0`)*。 |
 | **2. 统计与数值自洽 (`stat_consistency`, 20)** | `>=16 PASS`<br>`>=10 WATCH`<br>`<10 ALERT` | `checked > 0` 且 `inconsistent == 0` 得满分 `20`；`inconsistent == 1` 直接 `8` 分；`inconsistent >= 2` 直接 `2` 分；`checked == 0` 时基准分 `17`，若命中 `seeds_claim_vs_zero_variance`（或实证稿 `seeds > 0 & pm == 0`）扣 `6`（得 `11`），否则若 `abstract_num_count >= 8 & pm == 0` 扣 `3`（得 `14`）。 |
-| **3. 文献真实性 (`citation_integrity`, 20)** | `>=16 PASS`<br>`>=10 WATCH`<br>`<10 ALERT` | 除表 5.3 状态码扣分外，参考文献总数过少亦有惩罚：`parsed_cnt < 12 & page_cnt >= 4` 扣 `8`、否则 `parsed_cnt < 15` 扣 `5`、`15..19` 扣 `2`；`--no-cite` 直接剔除本维 `20` 分转按 `80` 分折算。 |
-| **4. 结构与逻辑连贯 (`structural_coherence`, 15)** | `>=12 PASS`<br>`>=8 WATCH`<br>`<8 ALERT` | `macro_redundancy >= 0.45 / 0.35 / 0.28` 分别扣 `7 / 4 / 1`；`endo < 1.5 & words >= 2000` 扣 `3`；`orphan > 0.60` 扣 `2`；`cite_iso > 0.72` 扣 `2`。*(注：`duplicate_heading_detected` 目前仅在 `slop-probe.py` 用于屏蔽相关旗标，`scan.py` 第 4 维尚未接入该字段)*。 |
+| **3. 文献真实性 (`citation_integrity`, 20)** | `>=16 PASS`<br>`>=10 WATCH`<br>`<10 ALERT` | 除表 5.3 状态码与 `preprint_self_cite_risk`（`-2`）外，参考文献总数过少亦有惩罚：`parsed_cnt < 12 & page_cnt >= 4` 扣 `8`、否则 `parsed_cnt < 15` 扣 `5`、`15..19` 扣 `2`；`--no-cite` 直接剔除本维 `20` 分转按 `80` 分折算。 |
+| **4. 结构与逻辑连贯 (`structural_coherence`, 15)** | `>=12 PASS`<br>`>=8 WATCH`<br>`<8 ALERT` | `macro_redundancy >= 0.45 / 0.35 / 0.28` 分别扣 `7 / 4 / 1`；`endo < 1.5 & words >= 2000` 扣 `3`；`orphan > 0.60` 扣 `2`；`cite_iso > 0.72` 扣 `2`；**`NDLD >= REVIEW` 且 `Math Fingerprint` 命中 $\ge 2$ 项（`double_resonance`）扣 `3` (`WATCH`) 或 `5` (`HIGH_HINT`)**。*(注：`duplicate_heading_detected` 目前仅在 `slop-probe.py` 用于屏蔽相关旗标，`scan.py` 第 4 维尚未接入该字段)*。 |
 | **5. 语言自然度与原创措辞 (`linguistic_originality`, 25)** | `>=19 PASS`<br>`>=12 WATCH`<br>`<12 ALERT` | `tortured_phrases`（`>=3` 扣 `22`, `>=1` 扣 `15`）；`long_word_ratio > 0.25` 扣 `3`；`low_stopword_and_low_first_person` 扣 `6` 或 `stopword_ratio < 0.27 & words >= 1000` 扣 `3`；再叠加不超 15 分的 `combined_slop_pen`。 |
 
 > [!TIP]
@@ -432,7 +438,7 @@ $$P_{\text{NDLD}} = \text{round}\!\left(1 - (1 - p_{\text{bayes}})(1 - p_3),\; 4
   1. `has_parse_err` 或 `has_pi` $\implies$ **`ALERT`**；
   2. 否则 `total_score is None` $\implies$ **`WATCH`**；
   3. 否则 `total_score < 60` 或 `len(red_flags) >= 2` 或命中 `MULTI_LAYER_SLOP_RESONANCE` 红旗 $\implies$ **`ALERT`**；
-  4. 否则 `total_score < 75` 或 `len(red_flags) == 1` 或 `prose_slop_warning` 或（非纯理论/综述且 `d1 <= 6`）或（非纯理论/综述且 `abs_nums >= 3 & figs <= 1 & bitmaps == 0`）$\implies$ **`WATCH`**；
+  4. 否则 `total_score < 75` 或 `len(red_flags) == 1` 或 `prose_slop_warning` 或 **`math_double_resonance`** 或（非纯理论/综述且 `d1 <= 6`）或（非纯理论/综述且 `abs_nums >= 3 & figs <= 1 & bitmaps == 0`）$\implies$ **`WATCH`**；
   5. 其余情况 $\implies$ **`CLEAR`**。
 - **`red_flags` 7 类前缀**：`SECURITY_GATE_ALERT`、`UNREADABLE_PDF`、`MISSING_EMPIRICAL_ASSETS`、`STAT_INCONSISTENCY`、`RETRACTED_CITATION`、`TORTURED_PHRASES`、`MULTI_LAYER_SLOP_RESONANCE`。
 
@@ -457,30 +463,32 @@ scislop-scan/
 │   ├── slop-probe.py            # PDF 物理层、安全门禁、PPS 词表、SciSlop 结构与统计探针（支持 --text-only / --summary）
 │   ├── ndld.py                  # NDLD v0.6 文本切分、10+3+2 特征提取、Bounded-LLR 引擎
 │   ├── ndld_model_v06.json      # 冻结模型参数与人类参考基线
-│   ├── citation-audit.py        # OpenAlex / Crossref / arXiv 三源核验器（--text-only / --max-refs / --all / --workers / --summary / --json）
+│   ├── citation-audit.py        # OpenAlex / Crossref / arXiv / HAL 四源核验 + 预印本自引簇分析（--text-only / --max-refs / --all / --workers / --summary / --json）
 │   ├── tortured_phrases.json    # PPS 高置信机器同义词改写清单
-│   └── modules/                 # 统一可插拔检测模块层（详见 logic-ast-design.md，共注册 6 个内置模块）
+│   └── modules/                 # 统一可插拔检测模块层（详见 logic-ast-design.md，共注册 6 个内置模块 + 公式指纹探针）
 │       ├── base.py              # DocumentContext / Finding / ModuleResult / BaseModule / MODULE_REGISTRY
+│       ├── math_fingerprint.py  # 7 项公式结构指纹（物理下标/孤立公式/展开链膨胀/教材腔等）与双共振判定
 │       ├── mineru_extractor.py  # 可选 MinerU (mdize) PDF 插件（SHA-256 缓存 / 免 token 轻量接口 / v4 / 本地回退）
 │       ├── legacy_adapters.py   # NDLDModule / ProbeModule / CitationModule 薄适配器
 │       ├── section_partitioner.py   # 全篇排除式分节器（abstract/introduction/related_work/method/experiments/conclusion）
 │       ├── logic_ast/           # 句子级微逻辑审计模块（slicer.py / schema.py / linter.py / cli.py）
-│       ├── method_grounding/    # Method 承诺-实现落地核验模块（extractor.py / verifier.py / cli.py）
+│       ├── method_grounding/    # Method 承诺-公式-实现落地核验模块 v0.3（extractor.py / verifier.py / cli.py）
 │       └── claim_evidence/      # Claim-to-Experiment 实证闭环核验模块（extractor.py / verifier.py / cli.py）
 ├── references/                  # 评分量表、四查校准指南、报告模板
 ├── docs/
 │   ├── developer-guide.md       # 本文档：工程架构与指标规范手册
 │   ├── logic-ast-design.md      # 模块化架构、logic_ast 微逻辑审计与全篇纵深核验设计文档
-│   ├── benchmark-and-methodology.md  # Benchmark v4、交叉验证与 Pangram 横向评测报告
+│   ├── benchmark-and-methodology.md  # Benchmark v4、交叉验证、v2.1 公式/预印本标定与 Pangram 横向评测报告
 │   ├── benchmark_v4_public_manifest.csv  # 公开评测论文溯源清单
 │   └── guide-and-faq.md         # CLI 进阶用法、OpenAlex Key 池配置、get-paper 联动与 FAQ
 └── tests/                       # 纯标准库单元测试与仓库防呆套件：
     ├── test_ndld.py             # NDLD 特征、Bounded-LLR 抗孤立点、Writing Hygiene 回归
-    ├── test_scan_scoring.py     # 五维评分地板、--no-cite 线性折算、Render 容错与合流附表
+    ├── test_math_fingerprint.py # 7 项公式指纹（含 SIG_CHAIN_BLOAT）与 R1_2sig 双共振边界回归
+    ├── test_scan_scoring.py     # 五维评分地板、双共振扣分、--no-cite 线性折算、Render 容错与合流附表
     ├── test_slop_probe.py       # 批量扫描容错（cross_compare 跳过坏文件）与解析错误分级（classify_level）回归
-    ├── test_citation_audit.py   # 引用解析、Key 轮询脱敏、瞬态误差与状态机判定
+    ├── test_citation_audit.py   # 引用解析、附录截断、HAL、预印本自引画像、Key 轮询脱敏与状态机判定
     ├── test_logic_ast.py        # 模块底座、双栏/噪声切片、logic-ir-v0.2 校验、MinerU 插件与双栏保护回归
-    ├── test_deep_modules.py     # 全篇排除式分节器、method_grounding 符号白名单与 claim_evidence 表格噪声豁免回归
+    ├── test_deep_modules.py     # 全篇排除式分节器、method_grounding v0.3（平庸命题包装）与 claim_evidence 回归
     └── test_repo_hygiene.py     # install.sh 全部子代理软链、全仓 MD 防断链/防锚点漂移、敏感路径脱敏与模块注册校验
 ```
 
@@ -567,6 +575,6 @@ scislop-scan/
 4. **单元测试与全量回归验证**：  
    在 `tests/test_ndld.py` 中同时为新特征补齐正向触发断言与“正常人类科研类似写法不误报”的反向断言，随后运行全套回归测试：
    ```bash
-   python3 -m py_compile scripts/*.py
+   python3 -m compileall -q scripts tests
    python3 -m unittest discover -s tests -v
    ```

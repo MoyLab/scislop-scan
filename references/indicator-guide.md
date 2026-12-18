@@ -57,6 +57,9 @@
   - `endophoric_ref_per_1k`（内指互引密度）：正文每千词引用自身章节与图表（如 `Section N` / `Table N` / `Figure N` / `Eq. N`）的频次。过低（`< 1.5/1k`）常意味着图表与文字论证脱节。
   - `orphan_section_ratio`（双向孤岛章节比）：编号主章节中，既没有被其他章节交叉引用、也未主动引用其他章节的孤立章节占比。
   - `citation_isolation_ratio`（孤立引文句比例）：统计所有包含引文的句子中，缺乏 `unlike / outperform / extend / based on` 等对比、延伸或论证动词的句子占比（反映 Related Work 是否只列文献不做逻辑关联）。
+- **公式与形式化结构指纹（`math_fingerprint` · 7 项正交信号 + 双共振锁）**：
+  - 通过 PyMuPDF 真实字号/基线偏移与 `NFKC` 同行重建提取 7 项低误报结构指纹：**符号词表膨胀**（`SIG_SYMBOL_BLOAT`）、**物理长下标堆砌**（`SIG_COMPLEX_SUB`）、**孤立未引用编号公式**（`SIG_ORPHAN_EQS`）、**定理宏大括号热词**（`SIG_BUZZ_THEOREMS`）、**教材腔 `where` 解释**（`SIG_TEXTBOOK_WHERE`）、**理论符号实验流失**（`SIG_EXP_SYMBOL_DROP`）以及**逐步展开公式链越展越长**（`SIG_CHAIN_BLOAT`）。
+  - **防误杀双共振锁（`R1_2sig`）**：经典数学或扩散模型理论论文同样可能有高符号密度，因此单独命中公式信号（甚至 `HIGH_HINT`）且 `NDLD == LOW` 时**绝不扣分、不升档**；仅当 `NDLD >= REVIEW` 且命中共振信号 $\ge 2$ 项时才于第 4 维联动扣 3/5 分并建议启动第二道防线 `method_grounding v0.3` 核查平庸命题包装与前提脱节。
 
 ### 4. 图件与可视化检查
 
@@ -71,16 +74,19 @@
 - `plus_minus_count` 与 `seeds_mentions`：正文声称进行了多随机种子（`seeds` / `bootstrap`）重复实验，但全文表格零 `±` 或标准差，属于重点核查线索（排查是否未跑完多轮实验）。
 - `stat_consistency`：自动解析标准写法如 `t(24) = 2.45, p = .022`、`F(2, 45) = ...`、`chi2`、`r`、`d_z`，重算其理论 $p$ 值并与原文比对（若出现 `inconsistent`，务必核实原文是否是四舍五入、单双尾检验差异还是直接编造）。另含 **GRIM 均值粒度检查**（Granularity-Related Invalidity of Means）：在明确标注为受限整数小样本（`5 <= N <= 99` 且属 Likert/单条目量表）时，检查两位小数均值在数学上是否可能由对应样本数 $N$ 的整数得分平均出来（**注：GRIM 仅输出警告参考，不计入 `inconsistent` 扣分**）。
 
-### 6. 参考文献核验（`citation-audit.py`）
+### 6. 参考文献核验与预印本自引风控（`citation-audit.py`）
 
-- 纯 Python 并发调用 OpenAlex、Crossref 与 arXiv 公开接口，按 DOI $\to$ arXiv ID $\to$ 标题级联验证文献存在性、年份一致度与撤稿状态：
+- 纯 Python 并发调用 **OpenAlex、Crossref、arXiv 与 HAL** 四源公开接口，按 DOI $\to$ arXiv ID $\to$ HAL ID $\to$ 标题级联验证文献存在性、年份一致度与撤稿状态：
   - `VERIFIED`：标题相似度高且年份吻合；
   - `YEAR_MISMATCH`：年份差距 `>= 2` 年（常见于混用 arXiv 预印本年份与正式刊出年份，或记错年份）；
   - `LOW_CONFIDENCE`：标题仅模糊部分匹配，需人工核查是否为版本差异或截断；
-  - `UNVERIFIED`：三大公开库均未匹配（需核实是否为刚刊出论文、教材/技术报告、拼写错误，还是大模型编造的“幽灵引用”）；
+  - `UNVERIFIED`：四大公开库均未匹配（需核实是否为刚刊出论文、教材/技术报告、拼写错误，还是大模型编造的“幽灵引用”）；
   - `RETRACTED`：OpenAlex 标记已被撤稿，需立刻提醒作者/学生核查替换；
   - `NON_PAPER_REF`：GitHub 代码库、开源许可证（Apache/GPL/OpenRAIL 等）、技术标准（W3C/SPDX 等）、法院判例或模型卡片等非学术论文条目，不按假引用扣分；
   - `LOOKUP_FAILED`：网络超时或接口 `429` 限流所致未能完成核验，单独标出、绝不按假引用扣分。
+- **预印本自引与同作者密集预印本簇风控（`citation_profile`）**：
+  - 针对通过公开库存在性检查（非虚构）却过度引用**未经同行评审的自身/单作者密集预印本（arXiv / HAL / OpenReview 未录用稿）**进行理论背书的风险，独立统计：`preprint_self_cite_count >= 3` 且占全篇学术引文 `>= 12%`（或 `>= 2` 且 `>= 15%`）、匿名双盲兼容下的单一第一作者预印本簇（`>= 3` 篇且 `>= 12%` 或含同年连号如 `2026a/2026b`），或全篇未评审预印本占比 `>= 65%`（`total_academic >= 10`）。
+  - 凭借“比例门控 + 学术假作者词过滤”，大型顶会人类论文/综述偶发引用少量团队前期 arXiv（如占比 `< 10%`）不会误触报警。
 
 ### 7. 隐藏提示词与蜜罐扫描（`prompt_injection`）
 

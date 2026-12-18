@@ -1,6 +1,6 @@
 # `scislop-scan` 模块化架构与 `logic_ast` 语义微逻辑审计设计文档
 
-> **版本基线**：`scislop-scan` `v2.0.1` · `scripts/modules/` 底座 `v0.1.0` · `logic_ast` 切片 `logic-slice-v0.1` / 逻辑 IR `logic-ir-v0.2` / 骨架 `logic-skeleton-v0.1` / Verifier `0.2.1` · `method_grounding` `method-slice-v0.1` / `0.1.0` · `claim_evidence` `claim-slice-v0.1` / `0.1.0`
+> **版本基线**：`scislop-scan` `v2.1.0` · `scripts/modules/` 底座 `v0.1.0` · `logic_ast` 切片 `logic-slice-v0.1` / 逻辑 IR `logic-ir-v0.2` / 骨架 `logic-skeleton-v0.1` / Verifier `0.2.1` · `method_grounding` `method-slice-v0.3` / `0.3.0` · `claim_evidence` `claim-slice-v0.1` / `0.1.0` · `math_fingerprint` 7 信号双共振探针
 > **适用对象**：希望理解模块划分原理、扩展新检测器或复盘跨章节深度语义审计演进路径的开发者与研究者。
 
 ---
@@ -193,16 +193,16 @@ python3 scripts/modules/logic_ast/cli.py lint /tmp/ir.json \
 
 `partition_paper_sections()` 复用 `logic_ast/slicer.py` 的双栏抽取、水印剥离与参考文献截断逻辑，按“关键词匹配 + 排除式边界”将全文划分为 6 个规范槽位：`abstract`、`introduction`、`related_work`、`method`、`experiments`、`conclusion`，并在返回结构中记录 `headings_detected` 与 `fallback_partition` 标记，供下游跨节核验模块统一消费。
 
-### 7.2 Method 承诺落地与符号检查（`method_grounding`）
+### 7.2 Method 承诺落地、公式前提与命题包装核查（`method_grounding`）
 
-* **数据契约**：切片基线 `method-slice-v0.1`、校验引擎 `0.1.0`，由 `extractor.py` 配对抽出 `Introduction` 中的核心方法承诺与 `Method` 章节正文及公式符号语境，交由只读子代理 [`agents/method-grounding-auditor.md`](../agents/method-grounding-auditor.md) 判定每项承诺与符号的落地状态。
-* **四态判定与白名单护栏**：支持 `grounded`（操作性实现已落地）、`handwaved`（仅停留在口号式描述）、`missing`（Method 中完全缺失实现）与 `contradicted`（实现机制与承诺矛盾）4 种状态；同时内置 `COMMON_MATH_SYMBOLS` 常见数理符号白名单，避免把常规变量误报为未定义符号。
-* **Finding 类型与加权评级**：`verifier.py` 产出 4 类结构化发现并按权重计分：`PROMISE_MISSING`（HIGH, 权重 3）、`PROMISE_CONTRADICTED`（HIGH, 权重 3）、`PROMISE_HANDWAVED`（MEDIUM, 权重 2）、`UNDEFINED_METHOD_SYMBOL`（MEDIUM, 权重 2）。当 `high_count >= 2` 或 `weighted_defect_score >= 8` 时判为 `ALERT`；当 `high_count >= 1` 或 `weighted_defect_score >= 3` 时判为 `WARN`；否则判为 `OK`。
+* **数据契约**：切片基线 **`method-slice-v0.3`**、校验引擎 **`0.3.0`**（向下兼容 `v0.1/v0.2`），由 `extractor.py` 配对抽出 `Introduction` 核心承诺、`Method` 正文、定理/假设陈述块（`theorem_blocks`）、核心公式/多步展开链窗口（`formula_chains`）及实验设置片段（`experiments_setup_text`），交由只读子代理 [`agents/method-grounding-auditor.md`](../agents/method-grounding-auditor.md) 执行四维核查。
+* **四态判定与白名单护栏**：组件落地支持 `grounded` / `handwaved` / `missing` / `contradicted`；内置 `COMMON_MATH_SYMBOLS` 常见数理符号白名单，避免把常规变量误报为未定义符号；严格区分常规理论光滑假设与关键实体缺失。
+* **Finding 类型与加权评级**：`verifier.py` 产出 **`PROMISE_MISSING`**（HIGH, 3）、**`PROMISE_CONTRADICTED`**（HIGH, 3）、**`PROMISE_HANDWAVED`**（MEDIUM, 2）、**`UNDEFINED_METHOD_SYMBOL`**（MEDIUM, 2）、**`UNANCHORED_THEOREM_JARGON`**（MEDIUM, 2）、**`ASSUMPTION_EXP_MISMATCH`**（MEDIUM/HIGH, 2/3）及 **`TRIVIAL_PROPOSITION_PACKAGING`**（4 类：`legitimacy_tautology` / `degenerate_special_case` / `circular_identity` / `textbook_restatement`；**单条仅记 `MEDIUM` 防误杀人类工程论文，≥2 条升格 `HIGH`**）。当 `high_count >= 2` 或 `weighted_defect_score >= 8` 时判为 `ALERT`；当 `high_count >= 1` 或 `weighted_defect_score >= 3` 时判为 `WARN`；否则判为 `OK`。
 * **独立 CLI**：
 
 ```bash
 python3 scripts/modules/method_grounding/cli.py extract <pdf> --out /tmp/method_slice.json
-python3 scripts/modules/method_grounding/cli.py verify /tmp/method_slice.json --audit /tmp/method_audit.json --md
+python3 scripts/modules/method_grounding/cli.py verify /tmp/method_audit.json --slice /tmp/method_slice.json --md
 ```
 
 ### 7.3 主张-实验实证闭环核验（`claim_evidence`）
@@ -214,7 +214,7 @@ python3 scripts/modules/method_grounding/cli.py verify /tmp/method_slice.json --
 
 ```bash
 python3 scripts/modules/claim_evidence/cli.py extract <pdf> --out /tmp/claim_slice.json
-python3 scripts/modules/claim_evidence/cli.py verify /tmp/claim_slice.json --audit /tmp/claim_audit.json --md
+python3 scripts/modules/claim_evidence/cli.py verify /tmp/claim_audit.json --slice /tmp/claim_slice.json --md
 ```
 
 ## 8. 已知能力边界与后续演进方向

@@ -10,7 +10,7 @@
 
 [![CI](https://github.com/MoyLab/scislop-scan/actions/workflows/ci.yml/badge.svg)](https://github.com/MoyLab/scislop-scan/actions/workflows/ci.yml)
 [![License: MulanPSL-2.0](https://img.shields.io/badge/License-MulanPSL--2.0-blue.svg)](./LICENSE)
-[![Release](https://img.shields.io/badge/Release-v2.0.1-blue.svg)](https://github.com/MoyLab/scislop-scan/releases)
+[![Release](https://img.shields.io/badge/Release-v2.1.0-blue.svg)](https://github.com/MoyLab/scislop-scan/releases)
 
 [核心亮点](#核心亮点与边界) · [30 秒上手](#30-秒快速上手) · [报告效果](#报告输出效果一览) · [工作原理](#工作原理与评估体系) · [评测对比](#评测结果与横向对比) · [文档导航](#文档导航按角色快速直达)
 
@@ -26,10 +26,10 @@
 | :--- | :--- |
 | 🛡️ **前置安全门禁** | 独立排查白字隐写、极小微字、零宽字符、非 OCR 隐形图层与元数据提示词注入；内置图内黑字与整页扫描 OCR 豁免 |
 | ⚖️ **双轨 100 分制解耦** | 严格分离 **实证真实性（60 分）** 与 **行文自然度（40 分）**，绝不把语法润色混同于数据造假 |
-| 🧠 **白盒离线叙事引擎** | **NDLD**：7 维抗年代漂移特征 + 3 维人类写作反证 + 截断贝叶斯模型，附悬空指代与缩写重复检查 |
-| 🧩 **v2 深度语义审计** | 可选只读子代理串联 **`logic_ast`**（句级逻辑跳步）、**`method_grounding`**（方法承诺与符号落地）、**`claim_evidence`**（主张与实验表一致） |
+| 🧠 **白盒叙事 × 公式指纹** | **NDLD**（7 维抗漂移 + 3 维保护反证）联动 **Math Fingerprint**（7 项公式信号：长下标、孤立公式、膨胀展开链、教材腔等），双共振时联动扣分触发深审 |
+| 🧩 **v2 深度语义审计** | 可选只读子代理串联 **`logic_ast`**（句级逻辑跳步）、**`method_grounding`**（方法落地、前提–实验脱节与平庸命题包装）、**`claim_evidence`**（主张与实验表一致） |
 | 📄 **双解析引擎与防护** | 默认零依赖本地 PyMuPDF/pdftotext + **`.txt` 双栏混排保护**；遇到复杂公式/实验表可切换 **`--pdf-backend mineru`**（免 Token 轻量接口，>20 页自动裁剪正文 + SHA-256 缓存） |
-| 🔢 **统计复算与三源文献** | 重算 $t / F / \chi^2 / r / d_z$ 参数检验与 GRIM 均值校验；**OpenAlex + Crossref + arXiv** 三源并发查引，限流不按假引扣分 |
+| 🔢 **统计复算与四源文献** | 重算 $t / F / \chi^2 / r / d_z$ 参数检验与 GRIM 均值校验；**OpenAlex + Crossref + arXiv + HAL** 四源查引（限流不扣分），并独立核查**预印本自引与同作者簇** |
 
 | 它能帮你做什么 | 它绝不做什么 |
 | :--- | :--- |
@@ -43,7 +43,7 @@
 
 ### 第 1 步：准备环境与一键安装
 
-需要 **Python 3.9+** 与 `pip install pymupdf`（或系统安装 `poppler`，无需 Node.js、无需 API Key）：
+需要 **Python 3.11+** 与 `pip install pymupdf`（或系统安装 `poppler`，无需 Node.js、无需 API Key）：
 
 ```bash
 # 方式 A：Skills CLI 一键安装（Claude Code / Antigravity / OpenCode / Codex / Cursor 等）
@@ -115,17 +115,17 @@ flowchart LR
 
     subgraph L1["第一道防线 · 纯本地离线快检 + 100 分制主评分 (默认全开)"]
         direction LR
-        P1["slop-probe.py<br/>安全门禁 · 统计重算 · 图件 · 词表"] --> ND["ndld.py (白盒叙事引擎)<br/>7 风险 + 3 保护 · 截断贝叶斯"]
+        P1["slop-probe.py<br/>安全门禁 · 统计 · 图件 · 公式指纹"] --> ND["ndld.py (白盒叙事引擎)<br/>7 风险 + 3 保护 · 双共振联动"]
         P1 --> SC["scan.py<br/>双轨 100 分制 & 四查反证"]
         ND --> SC
-        CA["citation-audit.py<br/>OpenAlex + Crossref + arXiv"] --> SC
+        CA["citation-audit.py<br/>OpenAlex + Crossref + arXiv + HAL<br/>& 预印本自引风控"] --> SC
     end
 
-    subgraph L2["第二道防线 · v2 可选深度语义审计 (scripts/modules/)"]
+    subgraph L2["第二道防线 · 可选深度语义审计 (scripts/modules/)"]
         direction LR
         EXT["base.py<br/>local PyMuPDF / 可选 mineru_extractor"] --> SP["section_partitioner<br/>全篇分节 & .txt 混排防误杀"]
         SP --> LA["logic_ast<br/>LLVM 两阶段命题审计"]
-        SP --> MG["method_grounding<br/>Intro 承诺 vs Method 落地"]
+        SP --> MG["method_grounding<br/>方法落地 · 前提/命题包装审计"]
         SP --> CE["claim_evidence<br/>主张 vs 实验/HTML表核验"]
     end
 
@@ -138,8 +138,8 @@ flowchart LR
 | **1. 语言自然度与原创措辞** | **25** | 行文轨 (40) | 机器同义改写词库（PPS）、白盒叙事引擎（NDLD）、LLM 润色腔与停用词比 |
 | **2. 实验与图件完备度** | **20** | 实证轨 (60) | 独立插图、位图、`±` 方差与随机种子（纯理论/综述自动豁免） |
 | **3. 统计与数值自洽性** | **20** | 实证轨 (60) | $t / F / \chi^2 / r / d_z$ 参数检验重算、均值小数粒度校验（GRIM） |
-| **4. 文献真实性与规范性** | **20** | 实证轨 (60) | 三源联合查重、年份偏差与撤稿（自动跳过非论文条目，限流不扣分） |
-| **5. 结构连贯与非冗余性** | **15** | 行文轨 (40) | 跨节 4-gram 复读率、正文图表互引密度、孤岛章节比与孤立引用比 |
+| **4. 文献真实性与规范性** | **20** | 实证轨 (60) | 四源查重（含 HAL）、年份偏差、撤稿及预印本自引簇风控（非论文与限流不扣分） |
+| **5. 结构连贯与非冗余性** | **15** | 行文轨 (40) | 跨节 4-gram 复读、内指互引、孤岛与孤立引用；`NDLD × 公式指纹` 双共振扣 3–5 分 |
 
 > **防误杀机制要点**：白盒叙事引擎（NDLD）采用**7 维抗年代漂移特征 + 3 维人类学术写作保护反证（括号技术旁注、句长错落度、第一人称表达）**与**截断贝叶斯融合**，避免单一特征极值或行业常用词误伤正常录用论文；完整数学推导与手算算例见 [开发者参考手册](./docs/developer-guide.md)。
 
@@ -165,6 +165,7 @@ flowchart LR
 | :--- | :--- | :--- | :--- |
 | **12 篇未见双盲对照**（6 写作崩塌 vs 6 现代录用） | `v1` 对 3 篇现代顶会触发高危误报（对照组 FPR `50.0%`） | `logic_ast`（含 `.txt` 双栏保护）放行 6/6 现代好论文（**FPR `0.0%` · 精确率 `100%`**）；级联抓出低分漏报稿实证漏洞 | 纠偏现代顶会误杀，同时精准定位断层句号 |
 | **4 篇双栏/公式密集 PDF A/B** | 默认解析漏切标题致经典双栏论文误报 `2/2`；`v1` 仅评拼凑 AI 稿 `78/100 B 级 (0 红旗)` | 启用 `--pdf-backend mineru` 将经典双栏误报**清零（`0/2`）**，单篇最高还原 `123` 公式与 `55` 行 HTML 表；直接穿透 B 级漏报稿，定位 **缺小节 / 未引用符号 / 指标反劣基线** | 彻底打通“表层光滑但正文空洞”深度盲区 |
+| **232 篇公式指纹 × 预印本自引标定** *(v2.1)* | 单测表层风格易漏过“公式堆叠包装”稿；高被引人类综述易被纯计数自引规则误伤 | `Math Fingerprint × NDLD` 双共振 + `SIG_CHAIN_BLOAT` 将 5-Fold AUC 提至 **`0.8801`**、`Slop WATCH+` 提至 **`73.4%`**；占比门控自引实现 **130 篇人类/硬负例 `0.0%` 误报** | 精准拦截 `xJEPA` 等平庸命题注水与密集预印本自引，同时保住经典人类论文 |
 
 <details>
 <summary>点击展开 5 类典型稿件端到端实测明细（常规长文 / 强润色 / 缺图 / 高危 Slop / 白字注入）</summary>
@@ -198,18 +199,18 @@ scislop-scan/
 │   ├── scan.py                          # 统一探测、门禁+五维评分与报告生成
 │   ├── slop-probe.py                    # 工程/结构/统计/注入定量探针
 │   ├── ndld.py / ndld_model_v06.json    # 离线截断贝叶斯叙事检测与冻结 KDE 参数
-│   ├── citation-audit.py                # 纯 Python 文献核验（OpenAlex/Crossref/arXiv）
+│   ├── citation-audit.py                # 纯 Python 文献核验（OpenAlex/Crossref/arXiv/HAL + 预印本自引分析）
 │   ├── tortured_phrases.json            # 高置信机器同义词改写词表
-│   └── modules/                         # 统一模块化契约、全篇分节器、三大深度模块与可选 MinerU 插件（6 个内置模块）
+│   └── modules/                         # 统一模块契约、公式指纹 (math_fingerprint)、全篇分节、三大深度语义模块与可选 MinerU 插件
 ├── references/                          # 评分标准、报告模板与指标指引
-├── docs/                                # 开发者手册、v2 深度设计文档、Benchmark 报告与 FAQ
+├── docs/                                # 开发者手册、深度语义设计文档、Benchmark 报告与 FAQ
 ├── assets/logo.svg                      # Swiss Ink Logo
 ├── tests/                               # 纯标准库回归与防呆自检套件（CI 自动验证）
 ├── install.sh                           # 全局软链安装脚本
 └── LICENSE                              # MulanPSL-2.0
 ```
 
-- **研究借鉴与致谢**：吸收了 **SciSlop**、**Problematic Paper Screener (PPS)**、**statcheck & GRIM** 等开源研究思想，并依托 **OpenAlex / Crossref / arXiv** 及可选 **MinerU** 公共生态。
+- **研究借鉴与致谢**：吸收了 **SciSlop**、**Problematic Paper Screener (PPS)**、**statcheck & GRIM** 等开源研究思想，并依托 **OpenAlex / Crossref / arXiv / HAL** 及可选 **MinerU** 公共生态。
 
 </details>
 

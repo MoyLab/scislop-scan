@@ -10,7 +10,7 @@
 
 [![CI](https://github.com/MoyLab/scislop-scan/actions/workflows/ci.yml/badge.svg)](https://github.com/MoyLab/scislop-scan/actions/workflows/ci.yml)
 [![License: MulanPSL-2.0](https://img.shields.io/badge/License-MulanPSL--2.0-blue.svg)](./LICENSE)
-[![Release](https://img.shields.io/badge/Release-v2.0.1-blue.svg)](https://github.com/MoyLab/scislop-scan/releases)
+[![Release](https://img.shields.io/badge/Release-v2.1.0-blue.svg)](https://github.com/MoyLab/scislop-scan/releases)
 
 [Highlights](#highlights--scope) · [Quick Start](#30-second-quick-start) · [Sample Output](#sample-audit-output) · [How It Works](#how-it-works) · [Benchmarks](#benchmarks--comparison) · [Docs](#documentation-by-role)
 
@@ -26,10 +26,10 @@ Black-box AI detectors returning only **"83% AI probability"** give **no actiona
 | :--- | :--- |
 | 🛡️ **Pre-Scoring Security Gate** | Detects white text, micro-prompts, zero-width steganography, invisible layers, and PDF metadata injections — with built-in exemptions for vector diagrams and scanned OCR layers |
 | ⚖️ **Strict Dual-Track Scoring** | Decouples **Empirical Integrity (60 pts)** from **Linguistic Originality (40 pts)** so heavy LLM grammar polishing never masquerades as data fabrication |
-| 🧠 **White-Box Discourse Engine** | **NDLD**: 7 drift-resistant risk features + 3 human scholarly protective signals inside an asymmetric truncated-LLR Bayesian model, plus dangling-reference and acronym-hygiene checks |
-| 🧩 **v2 Deep Semantic Audits** | Decoupled read-only subagents run **`logic_ast`** (micro-logic leaps), **`method_grounding`** (intro promises & symbol definitions), and **`claim_evidence`** (claims vs. experimental/ablation tables) |
+| 🧠 **Discourse × Math Fingerprint** | **NDLD** (7 drift-resistant risk + 3 protective signals) paired with **Math Fingerprint** (7 structural signals incl. subscript bloat, orphan eqs & expanding chains); double resonance deducts 3–5 pts & flags deep audit |
+| 🧩 **Deep Semantic Audits** | Decoupled read-only subagents run **`logic_ast`** (micro-logic leaps), **`method_grounding`** (method promises, assumption mismatches & trivial proposition packaging), and **`claim_evidence`** (claims vs. experimental/HTML tables) |
 | 📄 **Dual PDF Backends & Guard** | Default offline PyMuPDF/pdftotext + **`.txt` column-interleave guard**; switch to **`--pdf-backend mineru`** (token-free lightweight API, auto-trims >20pp PDFs to References + SHA-256 disk cache) for dense formulas & tables |
-| 🔢 **Stat Math & 3-Source Refs** | Recomputes $t / F / \chi^2 / r / d_z$ p-values and GRIM means; checks references via **OpenAlex + Crossref + arXiv** without penalizing API rate limits as fake citations |
+| 🔢 **Stat Math & 4-Source Refs** | Recomputes $t / F / \chi^2 / r / d_z$ p-values and GRIM means; checks **OpenAlex + Crossref + arXiv + HAL** (never penalizing rate limits) plus ratio-gated **preprint self-citation cluster risk** |
 
 | Built For | Explicitly Not For |
 | :--- | :--- |
@@ -43,7 +43,7 @@ Black-box AI detectors returning only **"83% AI probability"** give **no actiona
 
 ### Step 1: Prerequisites & Install
 
-Requires **Python 3.9+** and `pip install pymupdf` (or `poppler`; zero Node.js, zero mandatory API keys):
+Requires **Python 3.11+** and `pip install pymupdf` (or `poppler`; zero Node.js, zero mandatory API keys):
 
 ```bash
 # Option A · Skills CLI (Claude Code, Antigravity, OpenCode, Codex, Cursor, etc.)
@@ -115,17 +115,17 @@ flowchart LR
 
     subgraph L1["Line 1 · Fast Local Offline Screening + 100-Point Rubric (Always On)"]
         direction LR
-        P1["slop-probe.py<br/>Gate · Stats · Figures · PPS"] --> ND["ndld.py (White-Box NDLD)<br/>7 Risk + 3 Protective · Truncated Bayes"]
+        P1["slop-probe.py<br/>Gate · Stats · Figures · Math Fingerprint"] --> ND["ndld.py (White-Box NDLD)<br/>7 Risk + 3 Protective · Double Resonance"]
         P1 --> SC["scan.py<br/>Dual-Track 100 pts & Four-Checks"]
         ND --> SC
-        CA["citation-audit.py<br/>OpenAlex + Crossref + arXiv"] --> SC
+        CA["citation-audit.py<br/>OpenAlex + Crossref + arXiv + HAL<br/>& Preprint Self-Cite Risk"] --> SC
     end
 
-    subgraph L2["Line 2 · v2 Optional Deep Semantic Audits (scripts/modules/)"]
+    subgraph L2["Line 2 · Optional Deep Semantic Audits (scripts/modules/)"]
         direction LR
         EXT["base.py<br/>local PyMuPDF / optional mineru_extractor"] --> SP["section_partitioner<br/>Full Partition + .txt Interleave Guard"]
         SP --> LA["logic_ast<br/>LLVM Two-Stage Logic Audit"]
-        SP --> MG["method_grounding<br/>Intro Promises vs. Method"]
+        SP --> MG["method_grounding<br/>Method Grounding & Trivial Props"]
         SP --> CE["claim_evidence<br/>Claims vs. Exp & HTML Tables"]
     end
 
@@ -138,8 +138,8 @@ flowchart LR
 | **1. Linguistic Originality** | **25** | Prose (40) | PPS tortured phrases, white-box **NDLD** discourse engine, LLM polish markers & stopword ratio |
 | **2. Empirical Completeness** | **20** | Empirical (60) | Independent figures, bitmaps, `±` variance & multi-seed signals (exempted for theory/surveys) |
 | **3. Statistical Consistency** | **20** | Empirical (60) | Recomputation of $t / F / \chi^2 / r / d_z$ test p-values & GRIM mean-decimal granularity checks |
-| **4. Citation Integrity** | **20** | Empirical (60) | 3-source check for existence, year drift & retractions (skips repos/licenses; never penalizes rate limits) |
-| **5. Structural Coherence** | **15** | Prose (40) | Cross-section 4-gram redundancy, figure/table cross-reference density, orphan sections & isolated cites |
+| **4. Citation Integrity** | **20** | Empirical (60) | 4-source check (incl. HAL) for existence, year drift, retractions & preprint self-cite clusters (skips repos/rate limits) |
+| **5. Structural Coherence** | **15** | Prose (40) | Cross-section 4-gram redundancy, figure/table cross-refs, orphan/isolated cites & `NDLD × Math` double resonance (-3/-5 pts) |
 
 > **Anti-False-Positive Design**: The white-box discourse engine (NDLD) pairs **7 drift-resistant risk features** with **3 human scholarly protective signals** inside an **asymmetric truncated-LLR Bayesian** model, preventing single domain outliers from hijacking the verdict. Full math lives in [`docs/developer-guide.md`](./docs/developer-guide.md).
 
@@ -165,6 +165,7 @@ Evaluated across **ICLR (2020–2027), NeurIPS, CoRL, ICML, COLM, EMNLP, TMLR** 
 | :--- | :--- | :--- | :--- |
 | **12-Paper Blind Holdout** (6 Collapse Rejections vs. 6 Modern Accepted) | `v1` flagged 3 modern accepted controls (`50.0%` FPR) | `logic_ast` + `.txt` interleave guard cleared 6/6 accepted controls (**`0.0%` FPR · `100%` precision**); cascade caught claim contradictions on a low-score miss | Eliminates modern-venue false alarms while localizing exact broken sentences |
 | **4-Paper Two-Column PDF A/B** | Default parser heading fallback caused `2/2` false alarms on classic two-column papers; `v1` rated an AI slop draft `78/100 (Grade B, 0 flags)` | `--pdf-backend mineru` **eliminated two-column false alarms (`2/2 -> 0/2`)**, restored up to `123` LaTeX formulas & `55` HTML table rows, and exposed missing subsections, dangling symbols & baseline contradictions on the Grade-B miss | Pierces fluent-yet-hollow drafts missed by surface heuristics |
+| **232-Paper Math × Preprint Calibration** *(v2.1)* | Surface prose metrics missed formula-stuffed drafts; raw self-cite counts flagged high-ref human surveys | `Math Fingerprint × NDLD` resonance + `SIG_CHAIN_BLOAT` raised 5-Fold AUC to **`0.8801`** & `Slop WATCH+` to **`73.4%`**; ratio-gated preprint check scored **`0/130` (`0.0%`) FP** on human/hard-neg controls | Catches trivial proposition packaging & heavy preprint self-citation with zero extra human false positives |
 
 <details>
 <summary>Click to expand end-to-end 5-manuscript sample audit table (Empirical vs. Prose vs. Gate)</summary>
@@ -198,18 +199,18 @@ scislop-scan/
 │   ├── scan.py                          # Main entrypoint: probes + citations + scoring + report
 │   ├── slop-probe.py                    # Physical PDF, Security Gate, PPS, SciSlop & stat probes
 │   ├── ndld.py / ndld_model_v06.json    # Offline truncated-Bayes discourse engine & frozen KDE params
-│   ├── citation-audit.py                # OpenAlex / Crossref / arXiv verification engine
+│   ├── citation-audit.py                # OpenAlex / Crossref / arXiv / HAL verification & preprint self-cite risk
 │   ├── tortured_phrases.json            # Curated PPS tortured-phrases dictionary
-│   └── modules/                         # Pluggable module layer, full-paper partitioner, 3 deep modules & optional MinerU plugin (6 built-ins)
+│   └── modules/                         # Pluggable module layer, math_fingerprint, partitioner, 3 deep modules & MinerU plugin
 ├── references/                          # Rubric, report template & indicator guide
-├── docs/                                # Developer reference, v2 deep design doc, benchmarks & FAQ
+├── docs/                                # Developer reference, deep semantic design doc, benchmarks & FAQ
 ├── assets/logo.svg                      # Swiss Ink Logo
 ├── tests/                               # Standard-library regression & repo-hygiene test suite (verified by CI)
 ├── install.sh                           # Global symlink installer
 └── LICENSE                              # MulanPSL-2.0
 ```
 
-**Acknowledgements**: Informed by **SciSlop**, **Problematic Paper Screener (PPS)**, **statcheck / GRIM**, open scholarly metadata (**OpenAlex**, **Crossref**, **arXiv**), and optional **MinerU** document parsing.
+**Acknowledgements**: Informed by **SciSlop**, **Problematic Paper Screener (PPS)**, **statcheck / GRIM**, open scholarly metadata (**OpenAlex**, **Crossref**, **arXiv**, **HAL**), and optional **MinerU** document parsing.
 
 </details>
 

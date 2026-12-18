@@ -33,8 +33,12 @@
 | 语言自然度与原创措辞 | X/25 | tortured=..., ai_w=.../1k, part=.../1k, neg=.../1k, hyph=.../1k, stop=..., ndld=... | ... |
 | 实验与图件完备度 | X/20 | figs=..., bitmaps=..., ±=..., seeds=... | ... |
 | 统计与数值自洽性 | X/20 | stat=consistent/checked, abs_nums=... | ... |
-| 文献真实性与规范性 | X/20 | refs~..., VERIFIED=..., UNVERIFIED=..., RETRACTED=... | ... |
-| 结构连贯与非冗余性 | X/15 | redund=..., endo=.../1k, orphan=..., cite_iso=... | ... |
+| 文献真实性与规范性 | X/20 | refs=..., audited=..., VER=..., UNV=..., RET=..., preprint=X/Y, self_preprint=Z | ... |
+| 结构连贯与非冗余性 | X/15 | redund=..., endo=.../1k, orphan=..., cite_iso=... | ...（如有双共振：叙事与公式结构双共振异常） |
+
+**公式与形式化结构指纹（Math Fingerprint · 仅当达到 WATCH/HIGH_HINT 时显示）**
+- 命中共振信号（k 项）：`SIG_...` · 关键实测：`unique_sub_sym=.../1k` · `complex_sub=.../1k` · `chain_growth=...`
+- 建议联动：运行 `scripts/modules/method_grounding/cli.py extract` + `method-grounding-auditor` 核查定理前提与实验基底一致性及平庸命题包装。
 
 **Red Flags（红旗熔断项）**
 - [如有，逐条列明问题类型、页码、引用号或矛盾算式；若无写“None”]
@@ -47,6 +51,8 @@
 
 **建议与作者/学生逐条核对清单**
 1. **[维度/位置]** 具体指标偏差描述 + 建议索要的原始佐证（如训练日志、绘图脚本、引文 PDF 或重算说明）。
+2. *(如有)* **`[预印本自引核查]`** 本文作者自引未同行评审预印本 K 篇（占全篇 X%）：复核核心方法是否过度依赖未评审预印本背书。
+3. *(如有)* **`[公式深度核查]`** 叙事分布与形式化特征双重异常：建议运行 `method_grounding v0.3` 核查定理前提与命题包装。
 ```
 
 ---
