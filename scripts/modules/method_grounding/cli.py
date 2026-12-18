@@ -49,6 +49,7 @@ def _cmd_extract(args: argparse.Namespace) -> int:
         paper_id=ctx.paper_id,
         max_promise_chars=args.max_promise_chars,
         max_method_chars=args.max_method_chars,
+        max_exp_chars=args.max_exp_chars,
     )
     pkt["extractor"] = ctx.meta.get("extractor", "unknown")
     payload = json.dumps(pkt, ensure_ascii=False, indent=2)
@@ -84,6 +85,7 @@ def build_parser() -> argparse.ArgumentParser:
     p_ext.add_argument("--paper-id", default="", help="匿名或自定义论文 ID")
     p_ext.add_argument("--max-promise-chars", type=int, default=12000)
     p_ext.add_argument("--max-method-chars", type=int, default=22000)
+    p_ext.add_argument("--max-exp-chars", type=int, default=6000)
     p_ext.add_argument("--pdf-backend", choices=["local", "auto", "mineru"], default="local")
     p_ext.add_argument("--mineru-cache-dir", default=None)
 

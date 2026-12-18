@@ -77,9 +77,12 @@ class SectionPartitionerTests(unittest.TestCase):
 class MethodGroundingTests(unittest.TestCase):
     def test_extract_validate_verify_and_symbol_whitelist(self):
         pkt = extract_method_slice(CUSTOM_HEADING_PAPER, paper_id="M_DEMO")
-        self.assertEqual(pkt["schema_version"], "method-slice-v0.1")
+        self.assertEqual(pkt["schema_version"], "method-slice-v0.3")
         self.assertIn("SparseRouter", pkt["promises_text"])
         self.assertIn("top-k tokens", pkt["method_text"])
+        self.assertIn("LongBench", pkt["experiments_setup_text"])
+        self.assertIsInstance(pkt["theorem_blocks"], list)
+        self.assertIsInstance(pkt["formula_chains"], list)
 
         audit = {
             "paper_id": "M_DEMO",
@@ -96,19 +99,42 @@ class MethodGroundingTests(unittest.TestCase):
                 {"symbol": "$x_t$", "context_quote": "input x_t", "reason": "not defined"},
                 # 真正自造未定义符号应保留报警
                 {"symbol": "Cdomain_score", "context_quote": "adds 0.1 Cdomain_score", "reason": "Arbitrary domain score never defined"},
+                {"symbol": "CarrierCoreInterface", "source": "theorem", "context_quote": "Def 6 assumes CarrierCoreInterface", "reason": "Unmotivated theorem jargon dropped without context"},
+            ],
+            "assumption_mismatches": [
+                {
+                    "theorem_or_assumption": "Theorem 2 (MPC Control)",
+                    "severity": "high",
+                    "assumption_quote": "Assumes bounded control inputs u_t",
+                    "exp_reality_quote": "Section 4 uses uncontrolled passive linear system",
+                    "reason": "Experiments lack control actions required by Theorem 2",
+                }
             ],
         }
         norm, warns = validate_method_audit(audit)
         self.assertEqual(norm["promised_components"][-1]["status"], "grounded")
-        self.assertEqual([s["symbol"] for s in norm["undefined_symbols"]], ["Cdomain_score"])
+        self.assertEqual([s["symbol"] for s in norm["undefined_symbols"]], ["Cdomain_score", "CarrierCoreInterface"])
+        self.assertEqual(len(norm["assumption_mismatches"]), 1)
         self.assertGreaterEqual(len(warns), 3)
 
         res = verify_method_grounding(audit, slice_packet=pkt)
         self.assertEqual(res.status, "ALERT")
         rule_ids = {f.rule_id for f in res.findings}
-        self.assertEqual(rule_ids, {"PROMISE_MISSING", "PROMISE_CONTRADICTED", "PROMISE_HANDWAVED", "UNDEFINED_METHOD_SYMBOL"})
+        self.assertEqual(
+            rule_ids,
+            {
+                "PROMISE_MISSING",
+                "PROMISE_CONTRADICTED",
+                "PROMISE_HANDWAVED",
+                "UNDEFINED_METHOD_SYMBOL",
+                "UNANCHORED_THEOREM_JARGON",
+                "ASSUMPTION_EXP_MISMATCH",
+            },
+        )
         self.assertEqual(res.metrics["grounded_cnt"], 2)
-        self.assertEqual(res.metrics["weighted_defect_score"], 10)  # 2 HIGH (6) + 2 MEDIUM (4)
+        self.assertEqual(res.metrics["assumption_mismatch_cnt"], 1)
+        self.assertEqual(res.metrics["unanchored_theorem_jargon_cnt"], 1)
+        self.assertEqual(res.metrics["weighted_defect_score"], 15)  # 3 HIGH (9) + 3 MEDIUM (6)
 
     def test_method_cli_and_module_registration(self):
         for name in ("ndld", "probe", "citation", "logic_ast", "method_grounding", "claim_evidence"):
@@ -131,6 +157,54 @@ class MethodGroundingTests(unittest.TestCase):
                 "undefined_symbols": [],
             }), encoding="utf-8")
             self.assertEqual(method_cli(["verify", str(au_p), "--slice", str(sl_p), "--md"]), 0)
+
+    def test_trivial_proposition_packaging_threshold_and_category_validation(self):
+        single_audit = {
+            "paper_id": "ENG_1",
+            "promised_components": [],
+            "undefined_symbols": [],
+            "assumption_mismatches": [],
+            "trivial_propositions": [
+                {
+                    "theorem_or_prop": "Lemma 1",
+                    "category": "unknown_cat",
+                    "quote": "Simple projection norm non-increase",
+                    "reason": "Elementary convex combination property",
+                }
+            ],
+        }
+        norm1, warns1 = validate_method_audit(single_audit)
+        self.assertEqual(norm1["trivial_propositions"][0]["category"], "textbook_restatement")
+        self.assertGreaterEqual(len(warns1), 1)
+        res1 = verify_method_grounding(single_audit)
+        self.assertEqual(res1.status, "OK")  # 单条不直接误伤人类工程论文为 WARN/ALERT
+        self.assertEqual(res1.metrics["trivial_proposition_cnt"], 1)
+        self.assertEqual(res1.findings[0].severity, "MEDIUM")
+
+        multi_audit = {
+            "paper_id": "SLOP_TRIV",
+            "promised_components": [],
+            "undefined_symbols": [],
+            "assumption_mismatches": [],
+            "trivial_propositions": [
+                {
+                    "theorem_or_prop": "Proposition 1",
+                    "category": "legitimacy_tautology",
+                    "quote": "pi_k >= 0 and sum pi_k = 1 gives valid density",
+                    "reason": "Packages basic mixture validity as Proposition",
+                },
+                {
+                    "theorem_or_prop": "Proposition 2",
+                    "category": "degenerate_special_case",
+                    "quote": "For K=1, NLL reduces to MSE",
+                    "reason": "Trivial K=1 reduction packaged as theorem",
+                },
+            ],
+        }
+        res2 = verify_method_grounding(multi_audit)
+        self.assertEqual(res2.status, "ALERT")
+        self.assertEqual(res2.metrics["trivial_proposition_cnt"], 2)
+        self.assertTrue(all(f.severity == "HIGH" and f.rule_id == "TRIVIAL_PROPOSITION_PACKAGING" for f in res2.findings))
 
 
 class ClaimEvidenceTests(unittest.TestCase):
