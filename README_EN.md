@@ -79,6 +79,15 @@ python3 scripts/scan.py paper.pdf --logic-json /tmp/la.json --claim-json /tmp/ce
 
 > **Optional Full-Text Extension**: When [`get-paper`](https://github.com/morningD/ECNU-literature-quick-access) is installed alongside `scislop-scan`, deep citation checks can fetch paywalled IEEE / ACM / Springer / ScienceDirect PDFs automatically (see [Guide & FAQ](./docs/guide-and-faq.md#3-可选扩展配套安装-get-paper-skill-解锁全文深度核查)).
 
+**Option 3 · Web UI / MCP Server (optional integration)**
+
+```bash
+pip install -r webapp/requirements.txt
+python webapp/app.py   # UI: http://127.0.0.1:7860 ; MCP endpoint: /gradio_api/mcp/
+```
+
+Local-only scanning by default with zero API keys. Scanned-PDF OCR and LLM deep audit are optional and use a protocol / base URL / API key / model configured in the "设置 · LLM / OCR" tab or passed per MCP call. Can be packaged into a Hugging Face Space with `python webapp/prepare_space.py`. See the [Web UI & MCP guide](./webapp/README.md).
+
 ---
 
 ## Sample Audit Output
@@ -201,6 +210,7 @@ scislop-scan/
 │   ├── citation-audit.py                # OpenAlex / Crossref / arXiv verification engine
 │   ├── tortured_phrases.json            # Curated PPS tortured-phrases dictionary
 │   └── modules/                         # Pluggable module layer, full-paper partitioner, 3 deep modules & optional MinerU plugin (6 built-ins)
+├── webapp/                              # Optional Web UI / MCP server (Gradio + Gradio MCP)
 ├── references/                          # Rubric, report template & indicator guide
 ├── docs/                                # Developer reference, v2 deep design doc, benchmarks & FAQ
 ├── assets/logo.svg                      # Swiss Ink Logo

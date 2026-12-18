@@ -1,0 +1,4 @@
+# Hugging Face Gradio SDK runtime already provides gradio[oauth,mcp] and spaces.
+pymupdf>=1.24,<3
+pillow>=10
+requests>=2.31

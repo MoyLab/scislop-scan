@@ -79,6 +79,15 @@ python3 scripts/scan.py paper.pdf --logic-json /tmp/la.json --claim-json /tmp/ce
 
 > **按需扩展**：若环境中已安装 [`get-paper`](https://github.com/morningD/ECNU-literature-quick-access)，遇疑点引文可自动拉取 IEEE / ACM / Springer 全文对比，详情见 [进阶指南](./docs/guide-and-faq.md#3-可选扩展配套安装-get-paper-skill-解锁全文深度核查)。
 
+**方式三 · Web UI / MCP 服务（可选，第三方接入）**
+
+```bash
+pip install -r webapp/requirements.txt
+python webapp/app.py   # 页面 http://127.0.0.1:7860 ；MCP 端点 /gradio_api/mcp/
+```
+
+默认纯本地扫描、零 API Key；扫描件 OCR 与 LLM 深度审计为可选能力，在页面的“设置 · LLM / OCR”里配置协议 / 地址 / API Key / 模型，或通过 MCP 参数按次传入。支持一键打包成 Hugging Face Space（`python webapp/prepare_space.py`）。详见 [Web UI 与 MCP 指南](./webapp/README.md)。
+
 ---
 
 ## 报告输出效果一览
@@ -201,6 +210,7 @@ scislop-scan/
 │   ├── citation-audit.py                # 纯 Python 文献核验（OpenAlex/Crossref/arXiv）
 │   ├── tortured_phrases.json            # 高置信机器同义词改写词表
 │   └── modules/                         # 统一模块化契约、全篇分节器、三大深度模块与可选 MinerU 插件（6 个内置模块）
+├── webapp/                              # 可选 Web UI / MCP 服务（Gradio + Gradio MCP）
 ├── references/                          # 评分标准、报告模板与指标指引
 ├── docs/                                # 开发者手册、v2 深度设计文档、Benchmark 报告与 FAQ
 ├── assets/logo.svg                      # Swiss Ink Logo
