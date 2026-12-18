@@ -22,6 +22,8 @@ from datetime import datetime
 
 _NDLD_MOD = None
 _NDLD_LOAD_TRIED = False
+_MATH_FP_MOD = None
+_MATH_FP_LOAD_TRIED = False
 
 
 def _get_ndld_mod():
@@ -36,6 +38,31 @@ def _get_ndld_mod():
             spec.loader.exec_module(mod)
             _NDLD_MOD = mod
     return _NDLD_MOD
+
+
+def _get_math_fp_mod():
+    """延迟加载 modules/math_fingerprint.py（缺失时优雅降级返回 None）."""
+    global _MATH_FP_MOD, _MATH_FP_LOAD_TRIED
+    if not _MATH_FP_LOAD_TRIED:
+        _MATH_FP_LOAD_TRIED = True
+        mf_path = os.path.join(os.path.dirname(os.path.abspath(__file__)), "modules", "math_fingerprint.py")
+        if os.path.exists(mf_path):
+            spec = importlib.util.spec_from_file_location("math_fingerprint", mf_path)
+            mod = importlib.util.module_from_spec(spec)
+            spec.loader.exec_module(mod)
+            _MATH_FP_MOD = mod
+    return _MATH_FP_MOD
+
+
+def _safe_math_fingerprint(pdf_path="", raw_text="", tm=None):
+    mod = _get_math_fp_mod()
+    if mod is None:
+        return {}
+    try:
+        nd_tier = ((tm or {}).get("narrative_ndld") or {}).get("risk_tier", "")
+        return mod.analyze_math_fingerprint(pdf_path=pdf_path, raw_text=raw_text, ndld_tier=nd_tier)
+    except Exception:
+        return {}
 
 STOPWORDS = {
     "a", "about", "above", "after", "again", "against", "all", "also", "am", "an", "and",
@@ -816,6 +843,7 @@ def _probe_pdf_with_fitz(path):
         pages_txt.append(page.get_text("text"))
     doc.close()
     text_out = "\x0c".join(pages_txt)
+    tm_dict = text_metrics(text_out, is_pdf_text=True) if text_out else {}
     return {
         "path": path,
         "errors": [],
@@ -824,7 +852,8 @@ def _probe_pdf_with_fitz(path):
         "font_count": len(font_names),
         "bitmap_count": len(img_xrefs),
         "image_types": ["image"] if img_xrefs else [],
-        "text_metrics": text_metrics(text_out, is_pdf_text=True) if text_out else {},
+        "text_metrics": tm_dict,
+        "math_fingerprint": _safe_math_fingerprint(pdf_path=path, raw_text=text_out, tm=tm_dict),
         "prompt_injection": scan_prompt_injection(path, text_out, text_only=False),
         # poppler 缺失时走此分支；fonts/bitmaps 由 PyMuPDF 提供，仅文本可能为空
         "probe_partial": [] if text_out else ["text"],
@@ -878,7 +907,9 @@ def probe_pdf(path):
             return fitz_res
         result["errors"].append("pdftotext failed")
         text_out = ""
-    result["text_metrics"] = text_metrics(text_out, is_pdf_text=True) if text_out else {}
+    tm_dict = text_metrics(text_out, is_pdf_text=True) if text_out else {}
+    result["text_metrics"] = tm_dict
+    result["math_fingerprint"] = _safe_math_fingerprint(pdf_path=path, raw_text=text_out, tm=tm_dict)
     result["prompt_injection"] = scan_prompt_injection(path, text_out, text_only=False)
     # 外部工具缺失时信号会静默退化（字体子集重叠、位图计数），显式暴露出来
     result["probe_partial"] = [
@@ -1147,9 +1178,11 @@ def main():
             print("Usage: slop-probe.py --text-only <extracted.txt> [--summary]", file=sys.stderr)
             sys.exit(1)
         text = open(args[1], encoding="utf-8", errors="replace").read()
+        tm_dict = text_metrics(text, is_pdf_text=False)
         p = {
             "path": args[1],
-            "text_metrics": text_metrics(text, is_pdf_text=False),
+            "text_metrics": tm_dict,
+            "math_fingerprint": _safe_math_fingerprint(pdf_path="", raw_text=text, tm=tm_dict),
             "prompt_injection": scan_prompt_injection("", text, text_only=True),
         }
         p["quick_flags"] = quick_flags(p)
@@ -1160,6 +1193,7 @@ def main():
             print(json.dumps({
                 "path": args[1],
                 "text_metrics": p["text_metrics"],
+                "math_fingerprint": p["math_fingerprint"],
                 "prompt_injection": p["prompt_injection"],
                 "quick_flags": p["quick_flags"],
             }, ensure_ascii=False, indent=2))
