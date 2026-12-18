@@ -24,6 +24,8 @@ _NDLD_MOD = None
 _NDLD_LOAD_TRIED = False
 _MATH_FP_MOD = None
 _MATH_FP_LOAD_TRIED = False
+_VF_MOD = None
+_VF_LOAD_TRIED = False
 
 
 def _get_ndld_mod():
@@ -63,6 +65,30 @@ def _safe_math_fingerprint(pdf_path="", raw_text="", tm=None):
         return mod.analyze_math_fingerprint(pdf_path=pdf_path, raw_text=raw_text, ndld_tier=nd_tier)
     except Exception:
         return {}
+
+
+def _get_vector_figures_mod():
+    """延迟加载 vector_figures.py（缺失时优雅降级返回 None）."""
+    global _VF_MOD, _VF_LOAD_TRIED
+    if not _VF_LOAD_TRIED:
+        _VF_LOAD_TRIED = True
+        vf_path = os.path.join(os.path.dirname(os.path.abspath(__file__)), "vector_figures.py")
+        if os.path.exists(vf_path):
+            spec = importlib.util.spec_from_file_location("vector_figures", vf_path)
+            mod = importlib.util.module_from_spec(spec)
+            spec.loader.exec_module(mod)
+            _VF_MOD = mod
+    return _VF_MOD
+
+
+def _safe_vector_figures(pdf_path):
+    mod = _get_vector_figures_mod()
+    if mod is None:
+        return {"count": 0, "pages": [], "available": False, "skipped": "module_missing"}
+    try:
+        return mod.detect_vector_figures(pdf_path)
+    except Exception as exc:
+        return {"count": 0, "pages": [], "available": False, "skipped": f"error:{str(exc)[:120]}"}
 
 STOPWORDS = {
     "a", "about", "above", "after", "again", "against", "all", "also", "am", "an", "and",
@@ -844,6 +870,7 @@ def _probe_pdf_with_fitz(path):
     doc.close()
     text_out = "\x0c".join(pages_txt)
     tm_dict = text_metrics(text_out, is_pdf_text=True) if text_out else {}
+    vf = _safe_vector_figures(path)
     return {
         "path": path,
         "errors": [],
@@ -852,6 +879,9 @@ def _probe_pdf_with_fitz(path):
         "font_count": len(font_names),
         "bitmap_count": len(img_xrefs),
         "image_types": ["image"] if img_xrefs else [],
+        "vector_figure_count": vf.get("count", 0),
+        "vector_figures": {"count": vf.get("count", 0), "pages": vf.get("pages", []),
+                           "available": vf.get("available", False)},
         "text_metrics": tm_dict,
         "math_fingerprint": _safe_math_fingerprint(pdf_path=path, raw_text=text_out, tm=tm_dict),
         "prompt_injection": scan_prompt_injection(path, text_out, text_only=False),
@@ -909,6 +939,10 @@ def probe_pdf(path):
         text_out = ""
     tm_dict = text_metrics(text_out, is_pdf_text=True) if text_out else {}
     result["text_metrics"] = tm_dict
+    vf = _safe_vector_figures(path)
+    result["vector_figure_count"] = vf.get("count", 0)
+    result["vector_figures"] = {"count": vf.get("count", 0), "pages": vf.get("pages", []),
+                                "available": vf.get("available", False)}
     result["math_fingerprint"] = _safe_math_fingerprint(pdf_path=path, raw_text=text_out, tm=tm_dict)
     result["prompt_injection"] = scan_prompt_injection(path, text_out, text_only=False)
     # 外部工具缺失时信号会静默退化（字体子集重叠、位图计数），显式暴露出来
@@ -1007,9 +1041,13 @@ def quick_flags(p):
     if not p.get("errors"):
         if pi.get("has_alert"):
             flags.append("hidden_text_or_prompt_injection")
-        if p.get("bitmap_count") == 0 and tm.get("distinct_figures", 99) <= 2:
+        # 纯矢量图（TikZ / PGFPlots / matplotlib 矢量导出）同样算图件资产，避免 bitmaps=0 误伤
+        vec_figs = p.get("vector_figure_count", 0) or 0
+        tm_figs = tm.get("distinct_figures", 99)
+        eff_figs = max(tm_figs, vec_figs)
+        if p.get("bitmap_count") == 0 and vec_figs == 0 and tm_figs <= 2:
             flags.append("zero_bitmaps_and_few_figures")
-        if tm.get("distinct_figures", 99) <= 2:
+        if eff_figs <= 2:
             flags.append("few_figures")
         if tm.get("plus_minus_count", 1) == 0 and tm.get("std_mentions", 1) == 0 and tm.get("ci_mentions", 1) == 0:
             flags.append("zero_variance_reporting")
@@ -1118,7 +1156,7 @@ def print_summary(out):
         cite_str = f"{cite_iso:.2f}" if isinstance(cite_iso, float) else "-"
         print(
             f"[{level:5s}] {name} | words={tm.get('word_count',0)} figs={tm.get('distinct_figures',0)} "
-            f"bitmaps={p.get('bitmap_count','-')} refs~{tm.get('ref_count_est',0)} ±={tm.get('plus_minus_count',0)} "
+            f"bitmaps={p.get('bitmap_count','-')} vector_figs={p.get('vector_figure_count',0)} refs~{tm.get('ref_count_est',0)} ±={tm.get('plus_minus_count',0)} "
             f"stop={tm.get('stopword_ratio','-')} p1={tm.get('first_person_per_1k','-')}/1k "
             f"endo={ss.get('endophoric_ref_per_1k','-')} redund={ss.get('macro_redundancy','-')} "
             f"cite_iso={cite_str} stat={stat_str}"

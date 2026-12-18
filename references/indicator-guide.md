@@ -63,11 +63,12 @@
 
 ### 4. 图件与可视化检查
 
-- `distinct_figures`（独立插图数）、`bitmap_count`（位图数量）、`qualitative_mentions`（定性对比关键词）：
-  - 实证论文如果既没有位图也没有真实消融曲线或定性结果图，是重点复核线索；
+- `distinct_figures`（独立插图数）、`bitmap_count`（位图数量）、`vector_figure_count`（纯矢量图件数量）、`qualitative_mentions`（定性对比关键词）：
+  - 实证论文如果既没有位图、也没有纯矢量图与真实消融曲线或定性结果图，是重点复核线索；
+  - `vector_figure_count` 由 PyMuPDF drawings 空间聚类 + 页面题注（Figure/Table/Algorithm）关联得到：Figure 题注下的坐标轴/曲线/示意图簇计为矢量图，Table/Algorithm 题注下的表格线与算法框不计入；无题注时仅曲线/斜线几何特征足够且至少 2 条 path 才回退计入。`scan.py` 会把 `vector_figure_count` 与题注数取大后按图件资产计分，不再因 `bitmap_count == 0` 误扣纯矢量图论文；
   - **重要豁免**：
     1. **纯理论、数学推导、立场（Position）或政策分析文章**天然无需实验图与位图（可传 `--paper-type theory`）；
-    2. **部分使用 PGFPlots / TikZ 纯矢量绘制曲线的真实实验论文**，位图计数也可能为 0，可通过 `pdftoppm` 渲染 PDF 页面目视确认图内是否含有真实坐标轴与实验数据曲线。
+    2. **部分使用 PGFPlots / TikZ 纯矢量绘制曲线的真实实验论文**，探针现已自动识别；仅当 `vector_figures.available == false`（无 PyMuPDF）或自动检测为 0 但正文声称有矢量图时，再用 `pdftoppm` 渲染 PDF 页面目视确认图内是否含有真实坐标轴与实验数据曲线。
 
 ### 5. 实验数值与统计自洽检查（`stat_consistency`）
 

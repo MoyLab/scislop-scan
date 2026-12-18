@@ -31,7 +31,7 @@
 | 评估维度 | 得分 | 关键实测指标 | 扣分/状态依据 |
 | :--- | :---: | :--- | :--- |
 | 语言自然度与原创措辞 | X/25 | tortured=..., ai_w=.../1k, part=.../1k, neg=.../1k, hyph=.../1k, stop=..., ndld=... | ... |
-| 实验与图件完备度 | X/20 | figs=..., bitmaps=..., ±=..., seeds=... | ... |
+| 实验与图件完备度 | X/20 | figs=..., bitmaps=..., vector_figs=..., ±=..., seeds=... | ... |
 | 统计与数值自洽性 | X/20 | stat=consistent/checked, abs_nums=... | ... |
 | 文献真实性与规范性 | X/20 | refs=..., audited=..., VER=..., UNV=..., RET=..., preprint=X/Y, self_preprint=Z | ... |
 | 结构连贯与非冗余性 | X/15 | redund=..., endo=.../1k, orphan=..., cite_iso=... | ...（如有双共振：叙事与公式结构双共振异常） |

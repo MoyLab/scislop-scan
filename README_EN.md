@@ -131,7 +131,7 @@ flowchart TB
 | Dimension | Max | Track | Core Quantitative Signals |
 | :--- | :---: | :---: | :--- |
 | **1. Linguistic Originality** | **25** | Prose (40) | PPS tortured phrases, white-box **NDLD** discourse engine, LLM polish markers & stopword ratio |
-| **2. Empirical Completeness** | **20** | Empirical (60) | Independent figures, bitmaps, `±` variance & multi-seed signals (exempted for theory/surveys) |
+| **2. Empirical Completeness** | **20** | Empirical (60) | Independent figures, bitmaps, vector-only figures (auto-detected TikZ/PGFPlots), `±` variance & multi-seed signals (exempted for theory/surveys) |
 | **3. Statistical Consistency** | **20** | Empirical (60) | Recomputation of $t / F / \chi^2 / r / d_z$ test p-values & GRIM mean-decimal granularity checks |
 | **4. Citation Integrity** | **20** | Empirical (60) | 4-source check (incl. HAL) for existence, year drift, retractions & preprint self-cite clusters (skips repos/rate limits) |
 | **5. Structural Coherence** | **15** | Prose (40) | Cross-section 4-gram redundancy, figure/table cross-refs, orphan/isolated cites & `NDLD × Math` double resonance (-3/-5 pts) |
@@ -195,6 +195,7 @@ scislop-scan/
 │   ├── slop-probe.py                    # Physical PDF, Security Gate, PPS, SciSlop & stat probes
 │   ├── ndld.py / ndld_model_v06.json    # Offline truncated-Bayes discourse engine & frozen KDE params
 │   ├── citation-audit.py                # OpenAlex / Crossref / arXiv / HAL verification & preprint self-cite risk
+│   ├── vector_figures.py                # Vector-figure detector (drawings clustering + caption matching)
 │   ├── tortured_phrases.json            # Curated PPS tortured-phrases dictionary
 │   └── modules/                         # Pluggable module layer, math_fingerprint, partitioner, 3 deep modules & MinerU plugin
 ├── references/                          # Rubric, report template & indicator guide
