@@ -174,6 +174,88 @@ class CitationScoringTest(unittest.TestCase):
             PROBE, cite_report(VERIFIED=10, LOOKUP_FAILED=10)))
         self.assertNotEqual(half["status"], "PASS")
 
+    def test_preprint_self_cite_risk_penalizes_d3_moderately(self):
+        rep = cite_report(VERIFIED=20)
+        rep["citation_profile"] = {
+            "total_academic": 20,
+            "preprint_count": 4,
+            "preprint_ratio": 0.2,
+            "self_cite_count": 4,
+            "preprint_self_cite_count": 3,
+            "dominant_preprint_author": "Alice Doe",
+            "dominant_preprint_count": 3,
+            "preprint_self_cite_risk": True,
+            "risk_reason": "本文作者自引未同行评审预印本 3 篇（占全篇学术引文 15%）",
+        }
+        out = scan.score_paper(PROBE, rep)
+        d3 = citation_dim(out)
+        self.assertEqual(d3["score"], 18)
+        self.assertIn("preprint=4/20", d3["metrics"])
+        self.assertTrue(any("[预印本自引核查]" in a for a in out["action_items"]))
+
+
+class CitationParserAndProfileTest(unittest.TestCase):
+    def test_arxiv_url_and_hal_id_extraction_and_broken_line_merge(self):
+        txt = (
+            "10 Conclusion\nWe finish here.\n\n"
+            "References\n\n"
+            "Some Author. Earlier paper. In NeurIPS, 2024. URL https://openreview.\nnet/forum?id=QaCCuDfBk2.\n\n"
+            "Mahmoud Assran et al. Self-supervised learning from images with a joint-embedding predictive architecture, 2023. "
+            "URL https://arxiv.org/abs/\n2301.08243.\n\n"
+            "Danijar Hafner, Timothy Lillicrap, Ian Fischer, Ruben Villegas, David Ha, Honglak Lee, and James Davidson.\n\n"
+            "Learning latent dynamics for planning from pixels. In ICML, pp. 2555-2565, 2019.\n\n"
+            "Yongchao Huang. On the information bottleneck of vjepa. https://hal.science/hal-05622405, 2026c. HAL preprint, hal-05622405.\n\n"
+            "A Symbols, Objectives, and Notation\nHere we list all symbols used in the appendix.\n"
+        )
+        refs = ca.parse_references(txt)
+        self.assertEqual(len(refs), 4)
+        self.assertFalse(any("Symbols, Objectives" in r["raw"] for r in refs))
+        self.assertEqual(refs[1]["arxiv_id"], "2301.08243")
+        self.assertIn("Learning latent dynamics", refs[2]["title_guess"])
+        self.assertEqual(refs[3]["hal_id"], "hal-05622405")
+        self.assertFalse(refs[3]["is_non_paper"])
+        self.assertTrue(refs[3]["is_preprint"])
+
+    def test_analyze_citation_profile_flags_self_and_anonymous_cluster_not_formal_pubs(self):
+        # 显式自引与匿名密集预印本簇均应触发；全会议论文不触发
+        preprint_refs = [
+            {"raw": f"Yongchao Huang. Preprint {i}, 2026{chr(97+i)}. arXiv:2601.0000{i}.", "first_author": "Yongchao Huang", "is_non_paper": False, "is_preprint": True}
+            for i in range(4)
+        ] + [
+            {"raw": f"Other Researcher {j}. Formal paper, 2024. In ICML, 2024.", "first_author": f"Other Researcher {j}", "is_non_paper": False, "is_preprint": False}
+            for j in range(12)
+        ]
+        prof_named = ca.analyze_citation_profile(preprint_refs, paper_authors=["Yongchao Huang"])
+        self.assertTrue(prof_named["preprint_self_cite_risk"])
+        self.assertEqual(prof_named["preprint_self_cite_count"], 4)
+
+        prof_anon = ca.analyze_citation_profile(preprint_refs, paper_authors=[])
+        self.assertTrue(prof_anon["preprint_self_cite_risk"])
+        self.assertEqual(prof_anon["dominant_preprint_author"], "Yongchao Huang")
+        self.assertTrue(prof_anon["has_consecutive_preprint_cluster"])
+
+        formal_only = [
+            {"raw": f"Yongchao Huang. Accepted work {j}. In Proceedings of ICML, 2024.", "first_author": "Yongchao Huang", "is_non_paper": False, "is_preprint": False}
+            for j in range(10)
+        ]
+        prof_formal = ca.analyze_citation_profile(formal_only, paper_authors=["Yongchao Huang"])
+        self.assertFalse(prof_formal["preprint_self_cite_risk"])
+
+        # 大型综述/工程论文中偶发自引几篇团队前作（占比 < 10%）不得误报
+        large_human_survey = [
+            {"raw": f"Alice Doe. Prior arXiv {i}, 2021. arXiv:2101.0000{i}.", "first_author": "Alice Doe", "is_non_paper": False, "is_preprint": True}
+            for i in range(4)
+        ] + [
+            {"raw": f"Researcher {j}. Published work {j}. In NeurIPS, 2023.", "first_author": f"Researcher {j}", "is_non_paper": False, "is_preprint": False}
+            for j in range(60)
+        ]
+        # Note: dominant_preprint_count=4, ratio=4/64=6.25% < 12%, self_pre_ratio=6.25% < 12%
+        prof_large = ca.analyze_citation_profile(large_human_survey, paper_authors=["Alice Doe"])
+        self.assertFalse(prof_large["preprint_self_cite_risk"])
+        # 假作者 metadata（如 "Federated Learning" / "Regular Article"）必须被过滤
+        cleaned_authors = ca.extract_paper_authors("", "Federated Learning\nRegular Article\nAlice Doe, Bob Smith\nAbstract\nWe study...")
+        self.assertEqual(cleaned_authors, ["Alice Doe", "Bob Smith"])
+
 
 if __name__ == "__main__":
     unittest.main()

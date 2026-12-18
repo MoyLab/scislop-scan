@@ -203,6 +203,48 @@ class ScanScoringFloorTest(unittest.TestCase):
         self.assertIn("前提\\|桥接", md)
         self.assertIn("`claim_evidence`", md)
 
+    def test_math_high_hint_without_ndld_resonance_has_zero_penalty(self):
+        p = _base_probe()
+        p["text_metrics"]["narrative_ndld"] = {"risk_tier": "LOW", "score": 0.20}
+        p["math_fingerprint"] = {
+            "unique_sub_sym_per_1k": 7.0,
+            "unique_greek_per_10p": 5.0,
+            "complex_sub_per_1k": 10.0,
+            "n_eq_detected": 8,
+            "eq_orphan_strict_ratio": 0.75,
+        }
+        out = scan.score_paper(p, cite_res=None, paper_type="auto")
+        self.assertEqual(out["math_fingerprint"]["risk_tier"], "HIGH_HINT")
+        self.assertFalse(out["math_fingerprint"]["double_resonance"])
+        self.assertEqual(_dim(out, "structural_coherence")["score"], 15)
+        self.assertEqual(out["risk_level"], "CLEAR")
+
+    def test_math_ndld_double_resonance_penalizes_d4_and_forces_watch(self):
+        p = _base_probe()
+        p["text_metrics"]["narrative_ndld"] = {"risk_tier": "REVIEW", "score": 0.63}
+        p["math_fingerprint"] = {
+            "unique_sub_sym_per_1k": 7.0,
+            "unique_greek_per_10p": 5.0,
+            "complex_sub_per_1k": 10.0,
+            "n_eq_detected": 8,
+            "eq_orphan_strict_ratio": 0.75,
+        }
+        out = scan.score_paper(p, cite_res=None, paper_type="auto")
+        self.assertEqual(out["math_fingerprint"]["risk_tier"], "HIGH_HINT")
+        self.assertTrue(out["math_fingerprint"]["double_resonance"])
+        d4 = _dim(out, "structural_coherence")
+        self.assertEqual(d4["score"], 10)
+        self.assertIn("-5分", d4["evidence"])
+        self.assertEqual(out["risk_level"], "WATCH")
+        md = scan.render_markdown({
+            "generated_at": "2026-12-18T13:00:00",
+            "paper_type": "auto",
+            "cite_mode_desc": "离线跳过联网核验",
+            "cross_paper": None,
+            "papers": [out],
+        })
+        self.assertIn("已联动计入结构维扣分并触发 WATCH", md)
+
 
 if __name__ == "__main__":
     unittest.main()

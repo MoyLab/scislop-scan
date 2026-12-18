@@ -354,8 +354,23 @@ def score_paper(probe_res, cite_res=None, paper_type="auto"):
                 d3 -= 2
                 reasons3.append(f"引用数偏少(refs={parsed_cnt})")
 
+            cp = cite_res.get("citation_profile") or {}
+            pre_cnt = cp.get("preprint_count", 0) or 0
+            acad_cnt = cp.get("total_academic", 0) or 0
+            pre_self_cnt = cp.get("preprint_self_cite_count", 0) or 0
+            if cp.get("preprint_self_cite_risk"):
+                d3 -= 2
+                cp_reason = cp.get("risk_reason") or "未同行评审预印本或自引占比过高"
+                reasons3.append(f"预印本自引/密集预印本背书风险({cp_reason})")
+                action_items.append(
+                    f"[预印本自引核查] {cp_reason}：请复核核心理论/实验方法是否过度依赖未经同行评审的自引或同作者簇预印本。"
+                )
+
             d3 = max(0, d3)
-            d3_metrics = f"refs={parsed_cnt}, audited={audited}, VER={ver}, YM={ym}, UNV={unv}, RET={ret}, NON={non_p}, LF={lf}"
+            cp_extra = f", preprint={pre_cnt}/{acad_cnt}" if acad_cnt > 0 else ""
+            if pre_self_cnt > 0:
+                cp_extra += f", self_preprint={pre_self_cnt}"
+            d3_metrics = f"refs={parsed_cnt}, audited={audited}, VER={ver}, YM={ym}, UNV={unv}, RET={ret}, NON={non_p}, LF={lf}{cp_extra}"
             d3_ev = "；".join(reasons3) if reasons3 else f"抽检 {audited} 条全部核验通过且引文量充足"
             d3_status = "PASS" if d3 >= 16 else ("WATCH" if d3 >= 10 else "ALERT")
             if lf >= 1 and lf * 2 >= max(1, audited) and d3_status == "PASS":
@@ -376,6 +391,26 @@ def score_paper(probe_res, cite_res=None, paper_type="auto"):
         "evidence": d3_ev,
         "status": d3_status,
     })
+
+    nd_raw = tm.get("narrative_ndld") or {}
+    nd_out = nd_raw if (isinstance(nd_raw, dict) and nd_raw and not nd_raw.get("skipped") and not has_parse_err) else None
+
+    mf_raw = probe_res.get("math_fingerprint") or {}
+    mf_out = None
+    if isinstance(mf_raw, dict) and mf_raw and not has_parse_err:
+        try:
+            mf_mod = _load_module("math_fingerprint", os.path.join("modules", "math_fingerprint.py"))
+            nd_tier_val = (nd_out or {}).get("risk_tier", "")
+            mf_out = mf_mod.evaluate_math_signals(mf_raw, ndld_tier=nd_tier_val)
+        except Exception:
+            mf_out = mf_raw
+    math_double_resonance = bool(
+        isinstance(mf_out, dict)
+        and (mf_out.get("double_resonance") or (
+            mf_out.get("risk_tier") in ("WATCH", "HIGH_HINT")
+            and (nd_out or {}).get("risk_tier") in ("REVIEW", "HIGH")
+        ))
+    )
 
     # --- 4. 结构连贯与非冗余性 (15 分) ---
     d4_max = 15
@@ -419,6 +454,15 @@ def score_paper(probe_res, cite_res=None, paper_type="auto"):
         if isinstance(cite_iso, (int, float)) and cite_iso > 0.72:
             d4 -= 2
             reasons4.append(f"孤立/块状堆砌引用占比高(cite_iso={cite_iso:.2f})")
+        if math_double_resonance:
+            mf_tier = (mf_out or {}).get("risk_tier", "")
+            mf_pen = 5 if mf_tier == "HIGH_HINT" else 3
+            mf_sigs_str = ", ".join((mf_out or {}).get("signals") or [])
+            d4 -= mf_pen
+            reasons4.append(f"叙事与公式结构双共振异常(NDLD+Math:{mf_tier}, -{mf_pen}分)")
+            action_items.append(
+                f"[公式深度核查] 叙事分布与形式化特征双重异常（`{mf_sigs_str}`）：运行 `scripts/modules/method_grounding/cli.py extract` + `method-grounding-auditor` 核查定理前提与实验基底一致性。"
+            )
 
         d4 = max(0, d4)
         d4_ev = "；".join(reasons4) if reasons4 else "章节衔接与内指互引正常，未见明显空转复读"
@@ -684,6 +728,7 @@ def score_paper(probe_res, cite_res=None, paper_type="auto"):
         total_score < 75
         or len(red_flags) == 1
         or prose_slop_warning
+        or math_double_resonance
         or (not is_non_empirical and d1 is not None and d1 <= 6)
         or (not is_non_empirical and abs_nums >= 3 and figs <= 1 and bitmaps == 0)
     ):
@@ -727,9 +772,6 @@ def score_paper(probe_res, cite_res=None, paper_type="auto"):
         ),
     }
 
-    nd_raw = tm.get("narrative_ndld") or {}
-    nd_out = nd_raw if (isinstance(nd_raw, dict) and nd_raw and not nd_raw.get("skipped") and not has_parse_err) else None
-
     return {
         "file": probe_res.get("path", ""),
         "filename": os.path.basename(probe_res.get("path", "")),
@@ -745,6 +787,7 @@ def score_paper(probe_res, cite_res=None, paper_type="auto"):
         "security_gate": security_gate,
         "dual_track": dual_track,
         "narrative_ndld": nd_out,
+        "math_fingerprint": mf_out,
         "dimensions": dims,
         "red_flags": red_flags,
         "four_checks": four_checks,
@@ -921,6 +964,44 @@ def render_markdown(report_bundle):
                 for sn in (meta_f.get("snippets") or [])[:4]:
                     lines.append(f"  - {sn}")
             lines.append("> 注：以上排版、缩略词与导读啰嗦提示仅作写作规范自查参考，不计入 AI 风险扣分。")
+            lines.append("")
+
+        mf = p.get("math_fingerprint")
+        if isinstance(mf, dict) and mf.get("risk_tier") in ("WATCH", "HIGH_HINT"):
+            sigs_str = ", ".join(mf.get("signals") or [])
+            mf_note = "已联动计入结构维扣分并触发 WATCH" if mf.get("double_resonance") else "仅作提示，不扣分，供触发二道防线参考"
+            lines.append(
+                f"**公式与形式化结构指纹（Math Fingerprint · `{mf.get('risk_tier')}` · {mf_note}）**"
+            )
+            stat_parts = []
+            if mf.get("unique_sub_sym_per_1k") is not None:
+                stat_parts.append(f"`unique_sub_sym={mf['unique_sub_sym_per_1k']}/1k`")
+            if mf.get("complex_sub_per_1k") is not None:
+                stat_parts.append(f"`complex_sub={mf['complex_sub_per_1k']}/1k`")
+            if mf.get("unique_greek_per_10p") is not None:
+                stat_parts.append(f"`greek={mf['unique_greek_per_10p']}/10p`")
+            if mf.get("eq_orphan_strict_ratio") is not None:
+                stat_parts.append(f"`orphan_eq={mf['eq_orphan_strict_ratio']}`")
+            if mf.get("thm_title_buzz_ratio") is not None and mf.get("named_thm_ratio") is not None:
+                stat_parts.append(f"`named_thm={mf['named_thm_ratio']}` / `buzz={mf['thm_title_buzz_ratio']}`")
+            if mf.get("eq_where_grounded_ratio") is not None:
+                stat_parts.append(f"`where_eq={mf['eq_where_grounded_ratio']}`")
+            if mf.get("math_symbol_exp_retention") is not None:
+                stat_parts.append(f"`exp_sym_ret={mf['math_symbol_exp_retention']}`")
+            if mf.get("chain_step_growth_ratio") is not None and (mf.get("eq_chain_block_cnt") or 0) >= 3:
+                stat_parts.append(f"`chain_growth={mf['chain_step_growth_ratio']}`")
+            lines.append(f"- 命中共振信号（{mf.get('signal_count', 0)} 项）：`{sigs_str}` · 关键实测：{' · '.join(stat_parts)}")
+            samps = mf.get("samples") or {}
+            if samps.get("complex_subs"):
+                lines.append(f"- 长下标样例：`{', '.join((samps.get('complex_subs') or [])[:4])}`")
+            if samps.get("orphan_eqs"):
+                lines.append(f"- 未引用编号公式样例：{' ; '.join((samps.get('orphan_eqs') or [])[:2])}")
+            if samps.get("buzz_theorems"):
+                lines.append(f"- 冠名定理样例：{' ; '.join((samps.get('buzz_theorems') or [])[:2])}")
+            if samps.get("bloat_chains"):
+                lines.append(f"- 膨胀展开公式链样例：{' ; '.join((samps.get('bloat_chains') or [])[:2])}")
+            if mf.get("recommend_method_grounding"):
+                lines.append("- 建议联动：运行 `scripts/modules/method_grounding/cli.py extract` + `method-grounding-auditor` 核查定理前提与实验基底一致性及空降术语。")
             lines.append("")
 
         lines.append("**Red Flags（红旗熔断项）**")

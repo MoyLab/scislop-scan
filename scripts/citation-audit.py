@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""全量参考文献存在性、年份一致与撤稿状态核验脚本（纯 Python 公开源：Crossref / OpenAlex / arXiv，零外部依赖）.
+"""全量参考文献存在性、年份一致、撤稿状态与预印本自引核验脚本（纯 Python 公开源：OpenAlex / Crossref / arXiv / HAL，零外部依赖）.
 
 用法:
     python3 citation-audit.py <paper.pdf> [--max-refs 20] [--all] [--workers 3] [--summary] [--json]
@@ -37,7 +37,7 @@ REF_END_RE = re.compile(
     r"(?:^|\n|\x0c)\s*(?:\d{1,4}\s+)?(?:A\s*PPENDIX|Appendix|ETHICS STATEMENT|Ethics Statement|"
     r"REPRODUCIBILITY STATEMENT|Reproducibility Statement|CHECKLIST|Checklist|ACKNOWLEDGMENTS|Acknowledgements|"
     r"This appendix\b|"
-    r"A(?:\.1)?(?:\s+|\s*\n\s*)[A-Z][A-Za-z0-9\s\-]{3,65}\s*\n)"
+    r"A(?:\.1)?(?:\s+|\s*\n\s*)[A-Z][a-z]{2,}[A-Za-z0-9\s,\-:&]{1,80}(?:\n|$))"
 )
 
 WATERMARK_LINE_RE = re.compile(
@@ -49,8 +49,19 @@ WATERMARK_LINE_RE = re.compile(
 )
 
 DOI_RE = re.compile(r"\b(10\.\d{4,9}/[^\s,;)\]>]+)")
-ARXIV_RE = re.compile(r"arXiv\s*(?:preprint\s*)?(?:arXiv)?[:\s]+(\d{4}\.\d{4,5}(?:v\d+)?)", re.I)
+ARXIV_RE = re.compile(
+    r"(?:arXiv\s*(?:preprint\s*)?(?:arXiv)?[:\s]+|arxiv\.org/(?:abs|pdf)/\s*)(\d{4}\.\d{4,5}(?:v\d+)?)",
+    re.I,
+)
+HAL_RE = re.compile(r"\b(hal-\d{6,9})\b", re.I)
 YEAR_RE = re.compile(r"\b(19[6-9]\d|20[0-2]\d)[a-z]?\b")
+PREPRINT_KW_RE = re.compile(r"\b(?:arXiv|HAL\s+preprint|bioRxiv|medRxiv|preprint|ssrn)\b|\bhal-\d{6,9}\b|openreview\.net", re.I)
+FORMAL_VENUE_RE = re.compile(
+    r"\b(?:Proceedings|Transactions|Journal|Conference|Workshop|Symposium|"
+    r"NeurIPS|ICML|ICLR|CVPR|ICCV|ECCV|ACL|EMNLP|NAACL|ICDE|SIGMOD|VLDB|KDD|WWW|AAAI|IJCAI|"
+    r"IEEE|ACM|Nature|Science|PMLR|JMLR|SIGCSE|Accepted|Published)\b",
+    re.I,
+)
 
 
 def clean_ref_lines(raw_text):
@@ -115,11 +126,23 @@ def parse_references(text, is_text_only=False):
             if not ln:
                 if cur_buf:
                     joined = " ".join(cur_buf)
-                    # 若当前缓冲只是“作者 + 年份.”（长度短且后无标题/会议），绝不在空行处劈断
+                    # 若当前缓冲还不包含年份/DOI/arXiv/页码（例如长作者名单行），或尾部为未闭合 URL，绝不在空行处劈断
+                    has_year_or_id = bool(
+                        YEAR_RE.search(joined)
+                        or DOI_RE.search(joined)
+                        or ARXIV_RE.search(joined)
+                        or HAL_RE.search(joined)
+                        or re.search(r"\b(?:pp\.|pages|vol\.)\b", joined, re.I)
+                    )
+                    trailing_url = bool(re.search(r"(?:https?://\S*\.|https?:|arxiv\.org/(?:abs|pdf)/?|[?&]id=)\s*$", joined, re.I))
                     just_author_year = bool(re.search(r"(?:19|20)\d{2}[a-z]?\.\s*$", joined)) and len(joined) < 110 and joined.count(". ") <= 2
                     has_closing = bool(
-                        re.search(r"(?:\b\d+\s*[-–]\s*\d+|doi:\S+|10\.\d{4,9}/\S+|arXiv:\S+|\d+:\d+|pages\s+\d+|pp\.\s*\d+|Version\s+[\d.]+|Accessed:\s*\S+|Press|MIT|University|ACM|IEEE|PMLR)\.?$", joined, re.I)
-                        or (len(joined) >= 65 and not just_author_year and joined.endswith("."))
+                        has_year_or_id
+                        and not trailing_url
+                        and (
+                            re.search(r"(?:\b\d+\s*[-–]\s*\d+|doi:\S+|10\.\d{4,9}/\S+|arXiv:\S+|hal-\d+|\d+:\d+|pages\s+\d+|pp\.\s*\d+|Version\s+[\d.]+|Accessed:\s*\S+|Press|MIT|University|ACM|IEEE|PMLR)\.?$", joined, re.I)
+                            or (len(joined) >= 65 and not just_author_year and joined.endswith("."))
+                        )
                     )
                     if has_closing:
                         entries.append((str(seq), joined))
@@ -129,10 +152,15 @@ def parse_references(text, is_text_only=False):
             if not cur_buf:
                 cur_buf = [ln]
                 continue
-            prev_done = bool(re.search(r"(?:(?:19|20)\d{2}[a-z]?|doi\s*:\s*\S+|\d+)\.\s*$", cur_buf[-1], re.I))
-            is_cont_kw = bool(re.match(r"^(?:In\s+|pp\.|pages|vol\.|volume|arXiv|doi|https?://|10\.\d{4,9}/|and\s+|Proceedings)", ln, re.I))
+            prev_ln = cur_buf[-1]
+            prev_unclosed_url = bool(
+                re.search(r"(?:https?://\S*\.|https?:|arxiv\.org/(?:abs|pdf)/?|[?&]id=)\s*$", prev_ln, re.I)
+            )
+            is_url_tail = bool(re.match(r"^(?:net/|org/|com/|edu/|io/|//|\d{4}\.\d{4,5}\b|hal-\d{6,9}\b)", ln, re.I))
+            prev_done = (not prev_unclosed_url) and bool(re.search(r"(?:(?:19|20)\d{2}[a-z]?|doi\s*:\s*\S+|\d+)\.\s*$", prev_ln, re.I))
+            is_cont_kw = bool(re.match(r"^(?:In\s+|pp\.|pages|vol\.|volume|arXiv|HAL|doi|https?://|10\.\d{4,9}/|and\s+|Proceedings|URL\s+)", ln, re.I))
             looks_author_start = bool(re.match(r"^[A-Z][A-Za-z\u00C0-\u024F\-']+(?:,\s+[A-Z]\.|(?:\s+[A-Z]\.?)*\s+[A-Z][A-Za-z\u00C0-\u024F\-']+(?:,|\s+and\s+|\.))", ln))
-            if prev_done and looks_author_start and not is_cont_kw:
+            if prev_done and looks_author_start and not is_cont_kw and not is_url_tail:
                 entries.append((str(seq), " ".join(cur_buf)))
                 seq += 1
                 cur_buf = [ln]
@@ -166,12 +194,19 @@ def parse_references(text, is_text_only=False):
     for idx, raw in entries:
         raw_clean = re.sub(r"[\u00ad\ufffd]", "-", raw)
         raw_clean = re.sub(r"-\s+", "-", re.sub(r"\s+", " ", raw_clean)).strip()
+        # 修复跨行造成的 URL 空格断句，如 "https: //..." / "https://arxiv.org/abs/ 2509.25232" / "openreview. net/..."
+        raw_clean = re.sub(r"(https?:)\s+(//)", r"\1\2", raw_clean, flags=re.I)
+        raw_clean = re.sub(r"(https?://\S+/)\s+([A-Za-z0-9._?=&%-]+)", r"\1\2", raw_clean, flags=re.I)
+        raw_clean = re.sub(r"(https?://[^\s]+\.)\s+((?:net|org|com|edu|io|gov|uk|fr|cn)/)", r"\1\2", raw_clean, flags=re.I)
+        raw_clean = re.sub(r"([?&]id=)\s+([A-Za-z0-9_-]+)", r"\1\2", raw_clean, flags=re.I)
         if len(raw_clean) < 20:
             continue
         doi_m = DOI_RE.search(raw_clean)
         doi = doi_m.group(1).rstrip(".") if doi_m else ""
         arx_m = ARXIV_RE.search(raw_clean)
         arxiv_id = arx_m.group(1) if arx_m else ""
+        hal_m = HAL_RE.search(raw_clean)
+        hal_id = hal_m.group(1).lower() if hal_m else ""
 
         pub_yr_m = re.search(r"(?:^|\.\s+|\(\s*)(19[6-9]\d|20[0-2]\d)[a-z]?(?:\s*\.|\s*\))", raw_clean)
         if pub_yr_m:
@@ -180,22 +215,58 @@ def parse_references(text, is_text_only=False):
             yrs = YEAR_RE.findall(raw_clean)
             year_claimed = int(yrs[-1]) if yrs else None
 
-        # 判断非学术论文条目（GitHub/官网/许可证文本/W3C-SPDX标准/法律判例/System Card 等，排除含卷期页码的期刊会议）
+        # 判断非学术论文条目（GitHub/官网/许可证文本/W3C-SPDX标准/法律判例/System Card 等，排除含卷期页码或 HAL/OpenReview 的论文）
         has_non_paper_signal = bool(non_paper_kw.search(raw_clean))
-        has_venue_or_id = bool(doi or arxiv_id or academic_venue_kw.search(raw_clean) or vol_page_re.search(raw_clean))
+        has_venue_or_id = bool(
+            doi
+            or arxiv_id
+            or hal_id
+            or academic_venue_kw.search(raw_clean)
+            or vol_page_re.search(raw_clean)
+            or re.search(r"(?:openreview\.net/forum|hal\.science/|preprint)", raw_clean, re.I)
+        )
         is_non_paper = has_non_paper_signal and not has_venue_or_id and len(raw_clean) < 280
 
         title_guess = guess_title(raw_clean)
+        first_author = _extract_first_author(raw_clean)
+        raw_no_url = re.sub(r"https?://\S+", "", raw_clean)
+        is_preprint = bool(
+            not is_non_paper
+            and (arxiv_id or hal_id or PREPRINT_KW_RE.search(raw_clean))
+            and not FORMAL_VENUE_RE.search(raw_no_url)
+        )
         parsed.append({
             "idx": idx,
             "raw": raw_clean[:320],
             "doi": doi,
             "arxiv_id": arxiv_id,
+            "hal_id": hal_id,
             "year_claimed": year_claimed,
             "is_non_paper": is_non_paper,
+            "is_preprint": is_preprint,
+            "first_author": first_author,
             "title_guess": title_guess,
         })
     return parsed
+
+
+def _extract_first_author(raw):
+    """从参考文献前缀抽出首作者规范化姓名（过滤 URL 残片、机构名与随机 ID）."""
+    head = re.sub(r"^\[\d{1,3}\]\s*", "", raw or "").strip()
+    head = re.sub(r"^(?:URL\s+)?https?://\S+\s*", "", head, flags=re.I).strip()
+    if not head:
+        return ""
+    m_ay = re.search(r"^(.{3,160}?)\.\s+(?:19|20)\d{2}[a-z]?\b", head)
+    auth_seg = m_ay.group(1) if m_ay else head.split(". ")[0]
+    first = re.split(r"\s*,\s*|\s+and\s+|\s+&\s+", auth_seg.strip())[0].strip()
+    if re.search(r"\b(?:http|www|github|arxiv|openreview|proceedings|openai|google|meta|microsoft|anthropic|deepmind|hal)\b", first, re.I):
+        return ""
+    # 过滤随机 forum ID（如 QaCCuDfBk2）或纯缩写词，至少需要姓名空格或逗号分隔
+    if re.search(r"\d", first) or " " not in first:
+        return ""
+    if 4 <= len(first) <= 45 and re.search(r"[A-Za-z]", first):
+        return first
+    return ""
 
 
 def guess_title(raw):
@@ -503,6 +574,41 @@ def lookup_arxiv(arxiv_id):
         return None, f"arxiv_err:{str(e)[:50]}"
 
 
+def lookup_hal(hal_id):
+    """查询法国 HAL 开放预印本库 (api.archives-ouvertes.fr)."""
+    clean_id = (hal_id or "").strip().lower()
+    if not clean_id:
+        return None, "not_found"
+    url = (
+        "https://api.archives-ouvertes.fr/search/?q=halId_s:"
+        + urllib.parse.quote(clean_id)
+        + "&fl=title_s,producedDateY_i,authFullName_s&wt=json"
+    )
+    data, err = _http_get_json(url, timeout=8)
+    if not data:
+        return None, err
+    docs = (data.get("response") or {}).get("docs") or []
+    if not docs:
+        return None, "hal_not_found"
+    d = docs[0]
+    raw_title = d.get("title_s") or ""
+    title = raw_title[0] if isinstance(raw_title, list) and raw_title else str(raw_title)
+    if not title:
+        return None, "hal_empty"
+    return {
+        "title": title,
+        "doi": "",
+        "arxiv": "",
+        "venue": "HAL preprint",
+        "year": d.get("producedDateY_i"),
+        "oaPdf": f"https://hal.science/{clean_id}/document",
+        "is_retracted": False,
+        "sim": 1.0,
+        "confidence": "high",
+        "source": "hal",
+    }, "ok"
+
+
 def search_by_title(title_guess):
     best = None
     best_sim = 0.0
@@ -614,6 +720,10 @@ def verify_one(entry):
         meta, err = lookup_arxiv(entry["arxiv_id"])
         via = "arxiv"
         errs.append(err)
+    if not meta and entry.get("hal_id"):
+        meta, err = lookup_hal(entry["hal_id"])
+        via = "hal"
+        errs.append(err)
     if not meta and entry["title_guess"]:
         meta, err = search_by_title(entry["title_guess"])
         via = "title"
@@ -632,7 +742,7 @@ def verify_one(entry):
 
     retracted = bool(meta.get("is_retracted", False))
     sim = meta.get("sim")
-    if sim is None and via in ("doi", "arxiv"):
+    if sim is None and via in ("doi", "arxiv", "hal"):
         sim = 1.0
     conf = meta.get("confidence", "")
     yr_found = meta.get("year")
@@ -640,7 +750,7 @@ def verify_one(entry):
 
     if retracted:
         status = "RETRACTED"
-    elif via in ("doi", "arxiv") or conf == "high" or (isinstance(sim, (int, float)) and sim >= 0.85):
+    elif via in ("doi", "arxiv", "hal") or conf == "high" or (isinstance(sim, (int, float)) and sim >= 0.85):
         if yr_claimed and yr_found and abs(int(yr_claimed) - int(yr_found)) >= 2:
             status = "YEAR_MISMATCH"
         else:
@@ -670,9 +780,159 @@ def verify_one(entry):
     }
 
 
-def audit_text(raw_text, path, max_refs=20, audit_all=False, workers=3, is_text_only=False):
+NON_AUTHOR_PHRASE_RE = re.compile(
+    r"\b(?:University|Institute|Lab|College|Department|School|Preprint|arXiv|"
+    r"Manuscript|Article|Paper|Regular|Submission|Selection|Date|Type|Abstract|Introduction|"
+    r"Method|Analysis|Approach|Survey|Review|Study|Benchmark|Dataset|Algorithm|Optimization|"
+    r"Learning|Network|Model|Models|System|Systems|Reasoning|Architecture|Attacks?|Researcher|"
+    r"Federated|Multi|Deep|Neural|Language|Vision|World|Conference|Journal)\b",
+    re.I,
+)
+
+
+def _is_plausible_person_name(cand):
+    s = re.sub(r"[\d*†‡§∗]+", "", (cand or "")).strip()
+    if not (4 <= len(s) <= 38) or ":" in s or "/" in s:
+        return False
+    if NON_AUTHOR_PHRASE_RE.search(s):
+        return False
+    toks = [t for t in re.findall(r"[A-Za-z\u00C0-\u024F\.\-']+", s) if len(t) >= 1]
+    if not (2 <= len(toks) <= 4):
+        return False
+    return all(re.match(r"^[A-Z]", t) for t in toks)
+
+
+def extract_paper_authors(pdf_path="", full_text=""):
+    """提取论文作者全名列表（支持 PDF 元数据与首页头段；过滤学术标题与元数据噪点，匿名投稿返回空列表）."""
+    candidates = []
+    if pdf_path and os.path.isfile(pdf_path):
+        try:
+            import fitz
+            doc = fitz.open(pdf_path)
+            meta_auth = (doc.metadata or {}).get("author") or ""
+            doc.close()
+            if meta_auth and "anonymous" not in meta_auth.lower():
+                for part in re.split(r"[;,&]|\band\b", meta_auth):
+                    p = re.sub(r"\s+", " ", part).strip()
+                    if _is_plausible_person_name(p) and p not in candidates:
+                        candidates.append(p)
+        except Exception:
+            pass
+
+    p1 = (full_text or "").split("\x0c", 1)[0][:2200]
+    if re.search(r"\bAnonymous\s+Author", p1, re.I):
+        return []
+    m_abs = re.search(r"(?:^|\n)\s*Abstract\b", p1, re.I)
+    head = p1[: m_abs.start()] if m_abs else p1[:1200]
+    for ln in head.splitlines():
+        s = ln.strip()
+        if not s or "@" in s or NON_AUTHOR_PHRASE_RE.search(s):
+            continue
+        if len(s) <= 120 and re.match(r"^[A-Z][a-z]+(?:\s+[A-Z]\.?)?\s+[A-Z][a-z\-]+", s):
+            for part in re.split(r",|\band\b", s):
+                p = re.sub(r"[\d*†‡§∗]+", "", part).strip()
+                if _is_plausible_person_name(p) and p not in candidates:
+                    candidates.append(p)
+    return candidates[:12]
+
+
+def _author_matches(ref_raw, paper_authors):
+    """按全名或首字母+姓氏精确判定自引，避免单姓氏误撞他人."""
+    if not paper_authors or not ref_raw:
+        return False
+    ref_head = re.split(r"\.\s+(?:19|20)\d{2}[a-z]?\b", ref_raw)[0]
+    ref_low = ref_head.lower()
+    for pa in paper_authors:
+        toks = [t for t in re.findall(r"[A-Za-z\u00C0-\u024F\-]+", pa) if len(t) >= 2]
+        if len(toks) < 2:
+            continue
+        first, last = toks[0].lower(), toks[-1].lower()
+        if len(last) < 3:
+            continue
+        full_pat = rf"\b{re.escape(first)}\s+(?:[a-z]\.?\s+)?{re.escape(last)}\b"
+        init_pat = rf"\b{re.escape(first[0])}\.?\s+{re.escape(last)}\b|\b{re.escape(last)},\s*{re.escape(first[0])}\b"
+        if re.search(full_pat, ref_low) or re.search(init_pat, ref_low):
+            return True
+    return False
+
+
+def analyze_citation_profile(parsed_refs, paper_authors=None):
+    """独立分析预印本占比、自引预印本及单作者密集未评审预印本簇风险."""
+    academic = [r for r in parsed_refs if not r.get("is_non_paper")]
+    total_acad = len(academic)
+    preprints = [r for r in academic if r.get("is_preprint")]
+    pre_cnt = len(preprints)
+    pre_ratio = round(pre_cnt / total_acad, 3) if total_acad > 0 else 0.0
+
+    authors_clean = paper_authors or []
+    self_cnt = 0
+    pre_self_cnt = 0
+    by_author = {}
+    for r in academic:
+        is_self = _author_matches(r.get("raw", ""), authors_clean)
+        if is_self:
+            self_cnt += 1
+        if r.get("is_preprint"):
+            if is_self:
+                pre_self_cnt += 1
+            fa = (r.get("first_author") or "").strip()
+            if fa:
+                ent = by_author.setdefault(fa, {"count": 0, "years": []})
+                ent["count"] += 1
+                ym = re.search(r"\b((?:19|20)\d{2}[a-z]?)\b", r.get("raw", ""))
+                if ym:
+                    ent["years"].append(ym.group(1))
+
+    dom_author = ""
+    dom_cnt = 0
+    dom_years = []
+    if by_author:
+        dom_author, info = max(by_author.items(), key=lambda kv: kv[1]["count"])
+        dom_cnt = info["count"]
+        dom_years = sorted(info["years"])
+
+    has_consec = len(dom_years) >= 2 and any(
+        y[:-1] == ny[:-1] and y[-1:].isalpha() and ny[-1:].isalpha()
+        for idx, y in enumerate(dom_years)
+        for ny in dom_years[idx + 1 :]
+    )
+
+    risk = False
+    reasons = []
+    if total_acad > 0:
+        self_pre_ratio = pre_self_cnt / total_acad
+        if (pre_self_cnt >= 3 and self_pre_ratio >= 0.12) or (pre_self_cnt >= 2 and self_pre_ratio >= 0.15):
+            risk = True
+            reasons.append(f"本文作者自引未同行评审预印本 {pre_self_cnt} 篇（占全篇学术引文 {100*self_pre_ratio:.0f}%）")
+        if dom_cnt >= 3 and (dom_cnt / total_acad >= 0.12 or has_consec):
+            risk = True
+            consec_note = "（含同年连号 " + "/".join(dom_years[:4]) + "）" if has_consec else ""
+            reasons.append(f"单一作者 `{dom_author}` 集中出现 {dom_cnt} 篇未同行评审预印本{consec_note}")
+        if total_acad >= 10 and pre_ratio >= 0.65:
+            risk = True
+            reasons.append(f"全篇未同行评审预印本占比过高（{pre_cnt}/{total_acad}={100*pre_ratio:.0f}%）")
+
+    return {
+        "total_academic": total_acad,
+        "preprint_count": pre_cnt,
+        "preprint_ratio": pre_ratio,
+        "self_cite_count": self_cnt,
+        "preprint_self_cite_count": pre_self_cnt,
+        "dominant_preprint_author": dom_author,
+        "dominant_preprint_count": dom_cnt,
+        "dominant_preprint_years": dom_years,
+        "has_consecutive_preprint_cluster": has_consec,
+        "preprint_self_cite_risk": risk,
+        "risk_reason": "；".join(reasons),
+    }
+
+
+def audit_text(raw_text, path, max_refs=20, audit_all=False, workers=3, is_text_only=False, paper_authors=None):
     t0 = time.time()
     parsed = parse_references(raw_text, is_text_only=is_text_only)
+    if paper_authors is None:
+        paper_authors = extract_paper_authors("" if is_text_only else path, raw_text)
+    citation_profile = analyze_citation_profile(parsed, paper_authors=paper_authors)
     target = parsed if audit_all else parsed[:max_refs]
     results = []
     if target:
@@ -686,6 +946,7 @@ def audit_text(raw_text, path, max_refs=20, audit_all=False, workers=3, is_text_
         "audited_count": len(results),
         "elapsed_sec": round(time.time() - t0, 2),
         "counts": dict(counts),
+        "citation_profile": citation_profile,
         "results": results,
     }
 
@@ -876,7 +1137,7 @@ def print_summary(rep):
 
 
 def main():
-    ap = argparse.ArgumentParser(description="Full-bibliography verification via public Crossref / OpenAlex / arXiv APIs")
+    ap = argparse.ArgumentParser(description="Full-bibliography verification via OpenAlex / Crossref / arXiv / HAL APIs and preprint self-citation risk analysis")
     ap.add_argument("target", help="PDF path or text file (with --text-only)")
     ap.add_argument("--text-only", action="store_true")
     ap.add_argument("--max-refs", type=int, default=20)
